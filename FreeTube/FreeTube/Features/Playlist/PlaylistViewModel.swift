@@ -15,12 +15,21 @@ final class PlaylistViewModel {
 
     private let service: any PlaylistServicing
 
-    init(playlistID: String, service: any PlaylistServicing = PlaylistService()) {
+    init(
+        playlistID: String,
+        initialDetails: PlaylistDetails? = nil,
+        service: any PlaylistServicing = PlaylistService()
+    ) {
         self.playlistID = playlistID
+        self.details = initialDetails
         self.service = service
     }
 
     func load() async {
+        // Library's authenticated response already contains a useful snapshot for special
+        // playlists such as Liked Videos and Watch Later. Keep that snapshot instead of making
+        // a second browse request which YouTube currently rejects with HTTP 400.
+        guard details == nil else { return }
         isLoading = true
         defer { isLoading = false }
         do {
