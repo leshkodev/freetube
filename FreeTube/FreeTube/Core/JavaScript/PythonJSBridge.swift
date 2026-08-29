@@ -71,8 +71,11 @@ nonisolated enum PythonJSBridge {
     /// modification. `JSContext` doesn't ship a `console` global, so the prologue defines
     /// one inside the evaluation scope.
     private static func installEvalJSBuiltin() {
-        let evalJS = PythonFunction { (args: PythonObject) -> PythonConvertible in
-            guard let code = String(args[0]) else {
+        // The explicitly typed `PythonObject` overload receives the one Python argument
+        // itself, not the varargs tuple. Indexing it with `[0]` therefore indexed the Python
+        // string and passed only its first character to JavaScriptCore.
+        let evalJS = PythonFunction { (argument: PythonObject) -> PythonConvertible in
+            guard let code = String(argument) else {
                 let builtins = Python.import("builtins")
                 let err = builtins.TypeError("eval_js: first argument must be a string")
                 throw PythonError.exception(err, traceback: nil)
