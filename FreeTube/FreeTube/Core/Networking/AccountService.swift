@@ -10,6 +10,10 @@ struct AccountInfo: Sendable {
 }
 
 struct AccountLibrary: Sendable {
+    /// Best-effort profile metadata recovered from an owned playlist. YouTube's
+    /// `account/account_menu` endpoint can fail independently while the authenticated library
+    /// endpoint still succeeds, so this keeps the Library header useful in that state.
+    let accountInfo: AccountInfo?
     let history: [Video]
     let historyCount: Int?
     let watchLater: [Video]
@@ -107,10 +111,21 @@ final class AccountService: AccountServicing {
         // Trace the raw → parsed mapping so we can debug "— shown instead of count" reports
         // without round-tripping through a debugger.
         log.info("[account] library counts — likes raw=\"\(response.likes?.videoCount ?? "nil", privacy: .public)\" preview=\(liked.count, privacy: .public) → \(likedCount.map(String.init) ?? "nil", privacy: .public), watchLater raw=\"\(response.watchLater?.videoCount ?? "nil", privacy: .public)\" preview=\(later.count, privacy: .public) → \(watchLaterCount.map(String.init) ?? "nil", privacy: .public), history raw=\"\(response.history?.videoCount ?? "nil", privacy: .public)\" preview=\(history.count, privacy: .public) → \(historyCount.map(String.init) ?? "nil", privacy: .public)")
-        // Pull the user's channel ID off any owned playlist. Every playlist in
-        // `AccountLibraryResponse.playlists` is owned by the signed-in user.
-        let userChannelID = response.playlists.compactMap { $0.channel?.channelId }.first
+        // Pull account metadata off an owned playlist. Every playlist in
+        // `AccountLibraryResponse.playlists` is owned by the signed-in user. This is also a
+        // resilient fallback for the account header when AccountInfosResponse returns HTTP 400.
+        let accountChannel = response.playlists.compactMap { $0.channel }.first
+        let accountInfo = accountChannel.map { channel in
+            AccountInfo(
+                displayName: channel.name ?? "YouTube account",
+                handle: nil,
+                avatarURL: Mappers.bestThumbnailURL(channel.thumbnails),
+                channelID: channel.channelId
+            )
+        }
+        let userChannelID = accountChannel?.channelId
         return AccountLibrary(
+            accountInfo: accountInfo,
             history: history,
             historyCount: historyCount,
             watchLater: later,

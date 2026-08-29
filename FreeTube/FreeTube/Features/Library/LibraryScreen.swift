@@ -17,24 +17,35 @@ import Kingfisher
 struct LibraryScreen: View {
     @State private var libraryModel = LibraryViewModel()
     @State private var accountModel = AccountViewModel()
+    @State private var authState = AuthState.shared
     @State private var showingLogin = false
+
+    private var isSignedIn: Bool {
+        if case .loggedIn = authState.status { return true }
+        return false
+    }
+
+    /// AccountInfosResponse and AccountLibraryResponse are independent authenticated endpoints.
+    /// Prefer the dedicated profile response, then fall back to the user's owned-playlist channel
+    /// metadata when `account/account_menu` is temporarily rejected by YouTube.
+    private var displayedAccountInfo: AccountInfo? {
+        accountModel.info ?? libraryModel.library?.accountInfo
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 accountSection
-                if accountModel.info != nil {
+                if isSignedIn {
                     menuSection
                 }
             }
             .navigationTitle("Library")
-            .task {
-                await accountModel.load()
-                if accountModel.info != nil { await libraryModel.load() }
+            .task(id: authState.status) {
+                await loadAuthenticatedContent()
             }
             .refreshable {
-                await accountModel.load()
-                if accountModel.info != nil { await libraryModel.load() }
+                await loadAuthenticatedContent()
             }
             .sheet(isPresented: $showingLogin) {
                 LoginScreen()
@@ -43,8 +54,7 @@ struct LibraryScreen: View {
                         // landed, the next `fetchAccountInfo` will return non-nil and the menu
                         // appears immediately.
                         Task {
-                            await accountModel.load()
-                            await libraryModel.load()
+                            await loadAuthenticatedContent()
                         }
                     }
             }
@@ -57,7 +67,7 @@ struct LibraryScreen: View {
     @ViewBuilder
     private var accountSection: some View {
         Section {
-            if let info = accountModel.info {
+            if let info = displayedAccountInfo {
                 HStack(spacing: 12) {
                     KFImage(info.avatarURL)
                         .thumbnail(size: CGSize(width: 56, height: 56)) {
@@ -82,6 +92,28 @@ struct LibraryScreen: View {
                     }
                     .buttonStyle(.bordered)
                 }
+            } else if isSignedIn {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 44))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 56, height: 56)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("YouTube account")
+                            .font(.headline)
+                        Text("Signed in")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Sign out") {
+                        Task {
+                            await accountModel.signOut()
+                            libraryModel.clear()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
             } else {
                 Button {
                     showingLogin = true
@@ -90,10 +122,21 @@ struct LibraryScreen: View {
                 }
             }
         } footer: {
-            if accountModel.info == nil {
+            if !isSignedIn {
                 Text("Sign in to access your watch history, playlists, liked videos, and Watch Later.")
             }
         }
+    }
+
+    /// Account metadata and library contents come from two independent YouTube endpoints. A
+    /// failure of `account/account_menu` must not suppress the library menu or prevent the
+    /// `FElibrary` request from running when a valid cookie session is already present.
+    private func loadAuthenticatedContent() async {
+        guard isSignedIn else { return }
+
+        async let accountLoad: Void = accountModel.load()
+        async let libraryLoad: Void = libraryModel.load()
+        _ = await (accountLoad, libraryLoad)
     }
 
     // MARK: - Menu
@@ -151,7 +194,19 @@ struct LibraryScreen: View {
                 subtitle: countSubtitle(libraryModel.library?.likedCount, noun: "video"),
                 systemImage: "hand.thumbsup.fill"
             ) {
-                PlaylistScreen(playlistID: "VLLL")
+                if let library = libraryModel.library {
+                    PlaylistScreen(
+                        playlistID: "VLLL",
+                        initialDetails: libraryPlaylistDetails(
+                            id: "VLLL",
+                            title: "Liked videos",
+                            videos: library.likedVideos,
+                            totalCount: library.likedCount
+                        )
+                    )
+                } else {
+                    LoadingView()
+                }
             }
 
             // VLWL — Watch Later.
@@ -160,9 +215,47 @@ struct LibraryScreen: View {
                 subtitle: countSubtitle(libraryModel.library?.watchLaterCount, noun: "video"),
                 systemImage: "clock.arrow.circlepath"
             ) {
-                PlaylistScreen(playlistID: "VLWL")
+                if let library = libraryModel.library {
+                    PlaylistScreen(
+                        playlistID: "VLWL",
+                        initialDetails: libraryPlaylistDetails(
+                            id: "VLWL",
+                            title: "Watch later",
+                            videos: library.watchLater,
+                            totalCount: library.watchLaterCount
+                        )
+                    )
+                } else {
+                    LoadingView()
+                }
             }
         }
+    }
+
+    /// Builds a normal PlaylistScreen payload from the authenticated Library response. The
+    /// response exposes the latest items but no continuation token, so the screen deliberately
+    /// presents that reliable snapshot instead of retrying the failing playlist browse endpoint.
+    private func libraryPlaylistDetails(
+        id: String,
+        title: String,
+        videos: [Video],
+        totalCount: Int?
+    ) -> PlaylistDetails {
+        let hasMoreThanPreview = totalCount.map { $0 > videos.count } ?? false
+        let description = hasMoreThanPreview
+            ? "Showing the latest \(videos.count) of \(totalCount ?? videos.count) videos returned by YouTube Library."
+            : nil
+        let playlist = Playlist(
+            id: id,
+            title: title,
+            channelID: displayedAccountInfo?.channelID,
+            channelName: displayedAccountInfo?.displayName,
+            thumbnailURL: videos.first?.thumbnailURL,
+            videoCount: totalCount ?? videos.count,
+            descriptionText: description,
+            isOwnedByUser: true
+        )
+        return PlaylistDetails(playlist: playlist, videos: videos, continuationToken: nil)
     }
 
     /// Custom row builder so we can put the count under the title (the system's `Label` only
@@ -238,4 +331,3 @@ private struct UserPlaylistsScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
-

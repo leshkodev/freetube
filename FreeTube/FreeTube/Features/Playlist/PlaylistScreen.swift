@@ -27,8 +27,13 @@ struct PlaylistScreen: View {
     /// header stays compact and the video list isn't pushed below the fold.
     @State private var isDetailsExpanded = false
 
-    init(playlistID: String) {
-        _model = State(wrappedValue: PlaylistViewModel(playlistID: playlistID))
+    init(playlistID: String, initialDetails: PlaylistDetails? = nil) {
+        _model = State(
+            wrappedValue: PlaylistViewModel(
+                playlistID: playlistID,
+                initialDetails: initialDetails
+            )
+        )
     }
 
     var body: some View {
