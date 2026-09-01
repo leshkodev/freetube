@@ -71,14 +71,19 @@ nonisolated enum PythonJSBridge {
     /// modification. `JSContext` doesn't ship a `console` global, so the prologue defines
     /// one inside the evaluation scope.
     private static func installEvalJSBuiltin() {
-        let evalJS = PythonFunction { (args: PythonObject) -> PythonConvertible in
-            guard let code = String(args[0]) else {
+        // PythonKit's single-argument `PythonFunction` overload has already unwrapped the
+        // positional-arguments tuple before invoking this closure. Indexing this value would
+        // therefore return the first character of the JavaScript source instead of the source
+        // itself, leaving yt-dlp with empty stdout and a JSON decoding failure.
+        let evalJS = PythonFunction { (argument: PythonObject) -> PythonConvertible in
+            guard let code = String(argument) else {
                 let builtins = Python.import("builtins")
                 let err = builtins.TypeError("eval_js: first argument must be a string")
                 throw PythonError.exception(err, traceback: nil)
             }
 
-            let wrapped = wrapForStdoutCapture(code)
+            let solverCode = withoutPreprocessedPlayerCache(code)
+            let wrapped = wrapForStdoutCapture(solverCode)
             do {
                 let result = try JSEvaluator.evaluate(wrapped)
                 return PythonObject(result)
@@ -118,6 +123,28 @@ nonisolated enum PythonJSBridge {
             return __ftStdout.join('\\n');
         })()
         """
+    }
+
+    /// Avoids passing yt-dlp's optional, multi-megabyte preprocessed player cache through the
+    /// JavaScriptCore → Swift → PythonKit bridge. The current yt-dlp EJS provider does not
+    /// enable its preprocessed-player cache, so it only consumes the much smaller `responses`
+    /// payload. Returning the unused player source caused iOS 27 to hand back an empty stdout
+    /// string, which yt-dlp then reported as a JSON decoding failure.
+    ///
+    /// yt-dlp serializes this EJS request with Python's `json.dumps`, whose whitespace is not a
+    /// stable API. Match the Boolean property rather than one exact spacing variant.
+    private static func withoutPreprocessedPlayerCache(_ userCode: String) -> String {
+        let pattern = #"\"output_preprocessed\"\s*:\s*true"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return userCode
+        }
+
+        let range = NSRange(userCode.startIndex..., in: userCode)
+        return regex.stringByReplacingMatches(
+            in: userCode,
+            range: range,
+            withTemplate: "\"output_preprocessed\":false"
+        )
     }
 
     // MARK: - 2. yt_dlp_ejs package shim
