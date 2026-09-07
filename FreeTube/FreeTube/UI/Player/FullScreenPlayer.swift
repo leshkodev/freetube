@@ -546,10 +546,18 @@ struct FullScreenPlayer: View {
 
             Spacer(minLength: 0)
 
-            Button { player.togglePlayPause() } label: {
-                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 48))
+            // Speed, not play/pause. Play/pause stays reachable on the video surface's own
+            // AVPlayerViewController controls and on the mini-player bar, so the most valuable
+            // slot in the row goes to the control that has nowhere else to live.
+            Button { player.cyclePlaybackRate() } label: {
+                Text(verbatim: player.playbackRateLabel)
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .frame(width: 48, height: 48)
+                    .background(.regularMaterial, in: Circle())
             }
+            .accessibilityLabel("Playback speed")
+            .accessibilityValue(Text(verbatim: player.playbackRateLabel))
 
             Spacer(minLength: 0)
 

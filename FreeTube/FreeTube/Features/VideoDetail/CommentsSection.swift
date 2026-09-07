@@ -2,16 +2,12 @@ import SwiftUI
 
 @available(iOS 17.0, *)
 struct CommentsSection: View {
-    @State private var model: CommentsViewModel
-    /// Expanded by default. The CommentsSection is only mounted when the player's lower panel is
-    /// switched to `.comments`, so this is *not* a per-video-view load — it fires exactly once
-    /// when the user moves away from the queue to look at comments, which is what they wanted.
-    /// The chevron pill still lets them collapse the body if they need the room back.
+    let videoID: String
+    @State private var model = CommentsViewModel()
+    /// Expanded by default. The chevron pill lets the user collapse the body if they need the
+    /// room back; that choice carries across videos, so a collapsed section stays collapsed
+    /// when the queue advances.
     @State private var isExpanded = true
-
-    init(videoID: String) {
-        _model = State(wrappedValue: CommentsViewModel(videoID: videoID))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -54,11 +50,10 @@ struct CommentsSection: View {
             }
         }
         .errorToast(Bindable(model).errorState)
-        // Mount-time load. Since `CommentsSection` only mounts when the panel toggles to
-        // `.comments`, this fires the first time the user switches away from the queue, not on
-        // every video view. Cheap re-mounts (same videoID) short-circuit because comments are
-        // already cached on the view model.
-        .task {
+        // Keyed on `videoID`, not on mount: the player keeps one `CommentsSection` alive across
+        // queue advances, so a plain `.task` would only ever fire for the first video watched.
+        .task(id: videoID) {
+            model.prepare(for: videoID)
             if isExpanded && model.comments.isEmpty && !model.isLoading {
                 await model.load()
             }

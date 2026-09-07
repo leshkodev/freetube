@@ -5,7 +5,7 @@ import Observation
 @Observable
 @MainActor
 final class CommentsViewModel {
-    let videoID: String
+    private(set) var videoID: String = ""
     private(set) var comments: [Comment] = []
     private(set) var continuationToken: String?
     private(set) var isLoading: Bool = false
@@ -14,9 +14,20 @@ final class CommentsViewModel {
 
     private let service: any CommentServicing
 
-    init(videoID: String, service: any CommentServicing = CommentService()) {
-        self.videoID = videoID
+    init(service: any CommentServicing = CommentService()) {
         self.service = service
+    }
+
+    /// Points the view model at a video, clearing anything loaded for the previous one.
+    /// The player reuses a single `CommentsSection` across queue advances, so without this
+    /// the first video's thread would stay on screen for every video after it.
+    func prepare(for videoID: String) {
+        guard self.videoID != videoID else { return }
+        self.videoID = videoID
+        comments = []
+        continuationToken = nil
+        translations = [:]
+        errorState = nil
     }
 
     func load() async {

@@ -174,13 +174,17 @@ enum Mappers {
 
     // MARK: - Comments
 
-    static func comment(from yt: YTComment, isAuthoredByUser: Bool = false) -> Comment {
+    /// `avatarURL` covers the gap described on `CommentService.avatarsByChannelID` — YouTubeKit
+    /// parses the comment avatar from a JSON path YouTube no longer populates, so `sender
+    /// .thumbnails` is empty for every comment and the caller supplies the URL it read off the
+    /// same response.
+    static func comment(from yt: YTComment, avatarURL: URL? = nil, isAuthoredByUser: Bool = false) -> Comment {
         let likeCount = Int(yt.likesCount?.filter(\.isNumber) ?? "") ?? 0
         return Comment(
             id: yt.commentIdentifier,
             authorName: yt.sender?.name ?? "",
             authorChannelID: yt.sender?.channelId,
-            authorThumbnailURL: bestThumbnailURL(yt.sender?.thumbnails ?? []),
+            authorThumbnailURL: bestThumbnailURL(yt.sender?.thumbnails ?? []) ?? avatarURL,
             bodyText: yt.text,
             likeCount: likeCount,
             isLikedByUser: yt.likeState == .liked,

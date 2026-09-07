@@ -88,9 +88,9 @@ public nonisolated func freetube_yt_dlp(
 ///
 /// **What's different vs the download path:**
 ///   - No progress hooks, no `parseOptions` — we hand-build the opts dict because we have no
-///     argv to parse. The opts mirror what `freetube_yt_dlp` sets via parseOptions for the
-///     same set of YouTube extractor args (player_client fallback chain, missing_pot,
-///     no-check-certificates) so the probe sees the same formats the downloader would.
+///     argv to parse. The opts mirror what `freetube_yt_dlp` sets via parseOptions
+///     (no-check-certificates, no extractor-args overrides) so the probe sees the same
+///     formats the downloader would.
 ///   - The result is a Python dict. The caller is responsible for extracting Swift-native
 ///     values on the Python thread before returning to the actor system — see
 ///     `YtDlpInfoService` for the canonical conversion pattern.
@@ -184,9 +184,10 @@ public nonisolated func freetube_yt_dlp_extract_info(url: String) async throws -
     // instead of spinning forever. yt-dlp's default is no timeout. The user can wait
     // 30s for an error; they cannot wait 3 minutes for the spinner.
     opts["socket_timeout"] = 30.0
-    opts["extractor_args"] = PythonObject([
-        "youtube": ["player_client=tv_simply,tv_embedded,web_creator,mweb,web_safari,ios,android_vr", "formats=missing_pot"]
-    ] as [String: [String]])
+    // No `extractor_args` — the probe has to show the formats the downloader will actually
+    // get, and `DownloadManager` deliberately leaves yt-dlp's default client list alone now
+    // that the JS bridge can solve the n-cipher. Pinning clients plus `formats=missing_pot`
+    // surfaces PoT-less URLs that 403 on download; see the argv comment there.
     opts["js_runtimes"] = PythonObject(["deno": ["path": PythonJSBridge.fakeDenoPath]])
     // CLAUDE.md §15.3: yt-dlp's `YoutubeDL.__init__` runs an ffmpeg version probe
     // (`Popen(['ffmpeg', '-bsfs']).communicate()`). On iOS the YoutubeDL-iOS `Pop` class

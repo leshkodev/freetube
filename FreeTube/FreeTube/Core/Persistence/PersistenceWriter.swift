@@ -26,7 +26,9 @@ actor PersistenceWriter {
         videoID: String,
         title: String,
         channelName: String,
-        thumbnailURL: URL?
+        thumbnailURL: URL?,
+        duration: TimeInterval,
+        viewCount: Int?
     ) {
         let target = videoID
         let descriptor = FetchDescriptor<WatchHistoryEntry>(predicate: #Predicate { $0.videoID == target })
@@ -35,14 +37,33 @@ actor PersistenceWriter {
             existing.title = title
             existing.channelName = channelName
             existing.thumbnailURL = thumbnailURL
+            existing.duration = duration
+            existing.viewCount = viewCount
         } else {
             modelContext.insert(WatchHistoryEntry(
                 videoID: videoID,
                 title: title,
                 channelName: channelName,
-                thumbnailURL: thumbnailURL
+                thumbnailURL: thumbnailURL,
+                duration: duration,
+                viewCount: viewCount
             ))
         }
+        try? modelContext.save()
+    }
+
+    /// Removes one row. Drives swipe-to-delete on the local history list.
+    func deleteWatchHistory(videoID: String) {
+        let target = videoID
+        let descriptor = FetchDescriptor<WatchHistoryEntry>(predicate: #Predicate { $0.videoID == target })
+        guard let entry = try? modelContext.fetch(descriptor).first else { return }
+        modelContext.delete(entry)
+        try? modelContext.save()
+    }
+
+    func clearWatchHistory() {
+        guard let entries = try? modelContext.fetch(FetchDescriptor<WatchHistoryEntry>()) else { return }
+        for entry in entries { modelContext.delete(entry) }
         try? modelContext.save()
     }
 

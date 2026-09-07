@@ -34,6 +34,12 @@ final class PlayerStateManager {
     private(set) var currentArtwork: UIImage?
     private(set) var loadState: LoadState = .idle
     private(set) var isPlaying: Bool = false
+    /// Current playback speed, mirrored from `AVPlayer.defaultRate` so SwiftUI can observe it —
+    /// `defaultRate` is a plain KVO property and reading it from a view body would not
+    /// re-render the speed button. Kept in sync in both directions: the transport-row button
+    /// writes through `setPlaybackRate`, and the `defaultRate` KVO below catches changes made
+    /// from `AVPlayerViewController`'s own speed menu.
+    private(set) var playbackRate: Double
     private(set) var elapsed: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
     var miniPlayerVisible: Bool = false
@@ -80,6 +86,7 @@ final class PlayerStateManager {
         self.queue = queue
         self.resolver = resolver
         self.preferences = preferences
+        self.playbackRate = preferences.playbackRate
         // Keep the audio track running when the player view goes off-screen (popup minimize, app
         // backgrounded). Without this, AVPlayer pauses video tracks as soon as their pixel buffer
         // pipeline is no longer visible, which manifests as "audio cuts out the moment you collapse
@@ -245,12 +252,16 @@ final class PlayerStateManager {
         let title = video.title
         let channelName = video.channelName
         let thumbnailURL = video.thumbnailURL
+        let duration = video.duration ?? 0
+        let viewCount = video.viewCount
         Task {
             await PersistenceWriter.shared.upsertWatchHistory(
                 videoID: videoID,
                 title: title,
                 channelName: channelName,
-                thumbnailURL: thumbnailURL
+                thumbnailURL: thumbnailURL,
+                duration: duration,
+                viewCount: viewCount
             )
         }
     }
@@ -265,6 +276,39 @@ final class PlayerStateManager {
         log.info("pause()")
         player.pause()
         isPlaying = false
+    }
+
+    /// Speeds the transport-row button cycles through, in order.
+    static let playbackRateLadder: [Double] = [1.0, 1.5, 2.0]
+
+    /// `"1x"` / `"1.5x"` / `"2x"`. Pure formatting with no words in it — render with
+    /// `Text(verbatim:)` so it never reaches the string catalog (CLAUDE.md §14).
+    var playbackRateLabel: String {
+        String(format: "%gx", playbackRate)
+    }
+
+    /// Advances to the next speed on the ladder, wrapping back to 1x past the end. A rate the
+    /// user set from `AVPlayerViewController`'s speed menu can sit off the ladder (0.5x, 1.25x);
+    /// "next one above the current" lands such a rate back on the ladder instead of jumping.
+    func cyclePlaybackRate() {
+        let next = Self.playbackRateLadder.first { $0 > playbackRate + 0.001 } ?? Self.playbackRateLadder[0]
+        setPlaybackRate(next)
+    }
+
+    /// Sets the speed for this and every subsequent video.
+    ///
+    /// `defaultRate` is what carries the choice forward: it belongs to the player, not the
+    /// item, and `play()` resumes at it, so advancing the queue keeps the speed without any
+    /// per-item re-application. It only takes effect on the *next* `play()` though, so we also
+    /// write the live `rate` when something is already playing — otherwise a tap mid-video
+    /// would do nothing audible until the next track.
+    func setPlaybackRate(_ rate: Double) {
+        guard rate > 0 else { return }
+        log.info("setPlaybackRate → \(rate, privacy: .public)")
+        playbackRate = rate
+        player.defaultRate = Float(rate)
+        if isPlaying { player.rate = Float(rate) }
+        preferences.playbackRate = rate
     }
 
     func togglePlayPause() {
@@ -651,8 +695,9 @@ final class PlayerStateManager {
             // never offers as a user option. Ignore any such bogus write.
             guard rate > 0 else { return }
             Task { @MainActor in
-                if abs(rate - self.preferences.playbackRate) > 0.001 {
+                if abs(rate - self.playbackRate) > 0.001 {
                     self.log.info("playbackRate changed → \(rate, privacy: .public) (persisting)")
+                    self.playbackRate = rate
                     self.preferences.playbackRate = rate
                 }
             }

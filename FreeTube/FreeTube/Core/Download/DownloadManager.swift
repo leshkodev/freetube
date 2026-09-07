@@ -494,31 +494,12 @@ final class DownloadManager: TemporaryDownloading {
             "--no-playlist",
             "--no-progress",
             "--no-check-certificates",
-            // **Player-client fallback chain + PoT bypass.** Two interrelated knobs:
-            //
-            // `player_client=…` — explicit list of YouTube player profiles to try, in fallback
-            // order. The default yt-dlp list without a JS runtime is so narrow it commonly
-            // hits "This video is not available" on kids / region-locked / age-gated videos.
-            // We try clients with different PoT requirements:
-            //   - `tv_simply` (TVHTML5 simply-embedded-player) — broadest format coverage.
-            //   - `tv_embedded` — TV embedded player, often exempt from PoT enforcement.
-            //   - `web_creator` — creator-mode profile, also frequently PoT-exempt.
-            //   - `mweb` — mobile web, broad coverage including kids content.
-            //   - `web_safari` — desktop Safari, useful for live + premium content.
-            //   - `ios` — native iOS app profile.
-            //   - `android_vr` — last-resort fallback (was the only default).
-            //
-            // `formats=missing_pot` — **critical**. As of late-2024 yt-dlp builds, formats that
-            // YouTube has marked as requiring a Proof-of-Origin token are *filtered out by
-            // default* on the assumption they'll return HTTP 403. With every format filtered,
-            // yt-dlp falls through to "no usable formats" → `"This video is not available"`.
-            // Setting `formats=missing_pot` tells yt-dlp "keep those formats anyway — I'll try."
-            // In practice many still play because YouTube doesn't enforce PoT on every CDN
-            // edge; the ones that do 403 fall through to the next client. Without this flag we
-            // had `"...formats require a GVS PO Token which was not provided. They will be
-            // skipped..."` in the log for every client we tried, leaving zero usable formats.
-            "--extractor-args",
-            "youtube:player_client=tv_simply,tv_embedded,web_creator,mweb,web_safari,ios,android_vr;formats=missing_pot",
+            // Deliberately no `--extractor-args youtube:player_client=…;formats=missing_pot`.
+            // That override predates the JavaScriptCore bridge (CLAUDE.md §15.11) and now
+            // breaks every download: each client on the pinned list needs a GVS PO token
+            // today, so `missing_pot` hands back exactly the URLs YouTube answers with
+            // `HTTP Error 403: Forbidden`. Same video, same selector, yt-dlp 2026.08.19:
+            // pinned list → 403; yt-dlp's own defaults → video and audio both complete.
             // **Concurrent fragment downloads.** For HLS/DASH streams yt-dlp downloads each
             // chunk sequentially by default — bumping this lets it fetch N fragments at once
             // over the same HTTP/2 connection. Doesn't change the total bytes pulled but cuts
@@ -612,32 +593,10 @@ final class DownloadManager: TemporaryDownloading {
             // available" for entire classes of videos (kids content, PoT-gated music videos,
             // some live recordings) where YouTubeKit's tvHtmlModel still returns playable URLs
             // because that client profile is exempt from PoT enforcement on the video-info side.
-            do {
-                try await runYouTubeKitFallback(video: video, quality: quality, destination: destination, snapshotID: snapshotID)
-                let dur = Date().timeIntervalSince(startedAt)
-                log.info("yt-dlp[\(video.id, privacy: .public)] FALLBACK SUCCESS in \(String(format: "%.1f", dur), privacy: .public)s")
-                await persistDownloaded(video: video, fileURL: destination)
-                publish(snapshot: DownloadTaskSnapshot(
-                    id: snapshotID, videoID: video.id, title: video.title,
-                    state: .completed(destination), createdAt: .now
-                ))
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    self.tasks[snapshotID] = nil
-                    self.publishSnapshots()
-                }
-                return destination
-            } catch {
-                log.error("yt-dlp[\(video.id, privacy: .public)] YouTubeKit fallback also failed: \(String(describing: error), privacy: .public)")
-                publish(snapshot: DownloadTaskSnapshot(
-                    id: snapshotID,
-                    videoID: video.id,
-                    title: video.title,
-                    state: .failed(error.localizedDescription),
-                    createdAt: .now
-                ))
-                throw YouTubeServiceError.streamExtractionFailed
-            }
+            return try await runFallbackOrFail(
+                video: video, quality: quality, destination: destination,
+                snapshotID: snapshotID, startedAt: startedAt
+            )
         }
 
         let elapsed = Date().timeIntervalSince(startedAt)
@@ -685,7 +644,19 @@ final class DownloadManager: TemporaryDownloading {
                 }
             }.value
         } else if let single = intermediates.first {
-            // Single combined progressive file — just rename it to the destination.
+            // One file came back, so it has to carry both tracks by itself. A progressive
+            // format does; a video-only stream whose audio sibling failed to download does
+            // not, and moving that to the destination would hand the user a silent video that
+            // looks like a successful download. Hand those to the YouTubeKit tier instead —
+            // it fetches its own video + audio pair and muxes them.
+            if !(await hasAudioTrack(single)) {
+                log.error("yt-dlp[\(video.id, privacy: .public)] lone output \(single.lastPathComponent, privacy: .public) has no audio track")
+                try? FileManager.default.removeItem(at: single)
+                return try await runFallbackOrFail(
+                    video: video, quality: quality, destination: destination,
+                    snapshotID: snapshotID, startedAt: startedAt
+                )
+            }
             log.info("yt-dlp[\(video.id, privacy: .public)] single-file mode (no mux needed): \(single.lastPathComponent, privacy: .public)")
             try? FileManager.default.removeItem(at: destination)
             do {
@@ -859,27 +830,24 @@ final class DownloadManager: TemporaryDownloading {
         guard !formats.isEmpty else {
             throw YouTubeServiceError.streamExtractionFailed
         }
-        let maxHeight = Self.targetHeight(for: quality)
-
         try? FileManager.default.removeItem(at: destination)
 
-        // **Strategy 1: progressive single-file format.** itag 18 (360p mp4 with both tracks)
-        // ships as a single file, no mux step. Always tried first because it's the simplest
-        // and fastest path when available.
-        if let progressive = pickBestProgressive(formats: formats, maxHeight: maxHeight),
-           let url = progressive.url {
-            log.info("yt-dlp[\(video.id, privacy: .public)] fallback: progressive height=\(progressive.height ?? 0, privacy: .public)")
-            try await downloadStream(from: url, to: destination, videoID: video.id, snapshotID: snapshotID, title: video.title)
-            return
-        }
-
-        // **Strategy 2: adaptive — separate video-only and audio-only streams.** Required for
-        // anything ≥ 720p (YouTube doesn't ship progressive at those resolutions). Download
-        // both, then mux with ffmpeg `-c copy` so we get a single playable mp4.
-        let videoFormat = pickBestVideoOnly(formats: formats, maxHeight: maxHeight)
+        // **Strategy 1: adaptive — separate video-only and audio-only streams.** Tried first
+        // because it is the only shape that carries the video's own resolution: YouTube's
+        // progressive ladder stops at itag 18 (360p), so preferring the single-file path would
+        // silently cap every download there. Download both, then mux with `ffmpeg -c copy`.
+        let videoFormat = pickBestVideoOnly(formats: formats)
         let audioFormat = pickBestAudioOnly(formats: formats)
         guard let videoFormat, let videoURL = videoFormat.url,
               let audioFormat, let audioURL = audioFormat.url else {
+            // **Strategy 2: progressive single-file format.** No mux step, and it already
+            // carries both tracks, so it is the right answer when YouTube offers no usable
+            // adaptive pair.
+            if let progressive = pickBestProgressive(formats: formats), let url = progressive.url {
+                log.info("yt-dlp[\(video.id, privacy: .public)] fallback: progressive height=\(progressive.height ?? 0, privacy: .public)")
+                try await downloadStream(from: url, to: destination, videoID: video.id, snapshotID: snapshotID, title: video.title)
+                return
+            }
             log.error("yt-dlp[\(video.id, privacy: .public)] fallback: no suitable formats found")
             throw YouTubeServiceError.streamExtractionFailed
         }
@@ -902,6 +870,44 @@ final class DownloadManager: TemporaryDownloading {
         progressByVideoID.removeValue(forKey: video.id)
 
         try await muxToDestination(video: videoFile, audio: audioFile, destination: destination)
+    }
+
+    /// Tier-2 handoff: run the YouTubeKit fallback and publish whatever it produces, or mark
+    /// the task failed. Both of yt-dlp's failure shapes land here — the extractor throwing, and
+    /// it returning a lone video-only file — so the two agree on what the user sees.
+    private func runFallbackOrFail(
+        video: Video,
+        quality: VideoQuality,
+        destination: URL,
+        snapshotID: String,
+        startedAt: Date
+    ) async throws -> URL {
+        do {
+            try await runYouTubeKitFallback(video: video, quality: quality, destination: destination, snapshotID: snapshotID)
+            let dur = Date().timeIntervalSince(startedAt)
+            log.info("yt-dlp[\(video.id, privacy: .public)] FALLBACK SUCCESS in \(String(format: "%.1f", dur), privacy: .public)s")
+            await persistDownloaded(video: video, fileURL: destination)
+            publish(snapshot: DownloadTaskSnapshot(
+                id: snapshotID, videoID: video.id, title: video.title,
+                state: .completed(destination), createdAt: .now
+            ))
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                self.tasks[snapshotID] = nil
+                self.publishSnapshots()
+            }
+            return destination
+        } catch {
+            log.error("yt-dlp[\(video.id, privacy: .public)] YouTubeKit fallback also failed: \(String(describing: error), privacy: .public)")
+            publish(snapshot: DownloadTaskSnapshot(
+                id: snapshotID,
+                videoID: video.id,
+                title: video.title,
+                state: .failed(error.localizedDescription),
+                createdAt: .now
+            ))
+            throw YouTubeServiceError.streamExtractionFailed
+        }
     }
 
     /// Two-tier format fetch for the fallback path.
@@ -1004,21 +1010,23 @@ final class DownloadManager: TemporaryDownloading {
         log.info("[fallback] wrote \(written, privacy: .public) bytes to \(destination.lastPathComponent, privacy: .public)")
     }
 
-    /// Picks the highest-resolution progressive (single-file, both-tracks) format whose height
-    /// is within the user's quality cap. nil if YouTube didn't return any combined stream.
-    private func pickBestProgressive(formats: [VideoFormat], maxHeight: Int) -> VideoFormat? {
+    /// Highest-resolution progressive (single-file, both-tracks) format. nil if YouTube didn't
+    /// return any combined stream.
+    private func pickBestProgressive(formats: [VideoFormat]) -> VideoFormat? {
         formats
             .filter { $0.containsBothTracks && $0.url != nil }
-            .filter { ($0.height ?? Int.max) <= maxHeight }
             .max { ($0.height ?? 0) < ($1.height ?? 0) }
     }
 
-    /// Highest-resolution video-only mp4 within the cap. Prefer mp4 over webm so the downstream
-    /// `ffmpeg -c copy` mux works without re-encoding.
-    private func pickBestVideoOnly(formats: [VideoFormat], maxHeight: Int) -> VideoFormat? {
-        let candidates = formats.filter { $0.isVideoOnly && $0.url != nil && ($0.height ?? Int.max) <= maxHeight }
+    /// Highest-resolution video-only stream, preferring H.264 in mp4. The codec preference is
+    /// the same one the yt-dlp selector encodes as `vcodec^=avc1`: AVFoundation cannot decode
+    /// VP9 or AV1, so a higher-resolution webm would download fine, mux fine, and then play as
+    /// a black rectangle. mp4 also keeps the mux in `-c copy` territory.
+    private func pickBestVideoOnly(formats: [VideoFormat]) -> VideoFormat? {
+        let candidates = formats.filter { $0.isVideoOnly && $0.url != nil }
+        let h264 = candidates.filter { $0.mimeType.lowercased().contains("avc1") }
         let mp4s = candidates.filter { $0.mimeType.lowercased().contains("mp4") }
-        let pool = mp4s.isEmpty ? candidates : mp4s
+        let pool = h264.isEmpty ? (mp4s.isEmpty ? candidates : mp4s) : h264
         return pool.max { ($0.height ?? 0) < ($1.height ?? 0) }
     }
 
@@ -1031,11 +1039,11 @@ final class DownloadManager: TemporaryDownloading {
         return pool.max { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }
     }
 
-    private static func targetHeight(for quality: VideoQuality) -> Int {
-        // Reuse the existing `heightCap` so the format selector matches yt-dlp's argv logic.
-        // `audioOnly` → 0 isn't useful for video downloads, fall back to a reasonable cap.
-        let cap = quality.heightCap ?? 1080
-        return cap > 0 ? cap : 1080
+    /// True when the file carries at least one audio track. Treats an unreadable asset as
+    /// "no audio" so a corrupt download fails over instead of being published as complete.
+    private func hasAudioTrack(_ url: URL) async -> Bool {
+        let tracks = try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio)
+        return !(tracks ?? []).isEmpty
     }
 
     // MARK: - Muxing (direct ffmpeg call, no Python)
@@ -1313,25 +1321,41 @@ final class DownloadManager: TemporaryDownloading {
         }
     }
 
-    /// We use `,` (download as separate files) instead of `+` (yt-dlp's merger) because yt-dlp's
-    /// ffmpeg invocation hangs on iOS — see `muxToDestination` for the Swift-side replacement.
+    /// yt-dlp format selector for a download.
+    ///
+    /// **Two requests, not a merge.** The `,` separates two independent selections — a video
+    /// one and an audio one — and binds looser than `/`, so everything before the comma is the
+    /// video preference chain and everything after it is the audio chain. yt-dlp writes each to
+    /// its own file and we join them in `muxToDestination`; `+` would ask yt-dlp's own ffmpeg
+    /// merger to do it, which hangs the embedded Python on iOS (CLAUDE.md §15.3).
+    ///
+    /// **No height cap.** Downloads take the video's own resolution. The Settings quality
+    /// preference caps *streaming*, where a lower variant saves bandwidth on a stream you
+    /// watch once; a file you keep offline should be the real thing.
+    ///
+    /// **`vcodec^=avc1`.** AVFoundation decodes H.264 and not VP9 or AV1, so an unconstrained
+    /// `bestvideo` happily hands back an itag-616 VP9 stream that muxes cleanly and then plays
+    /// as a black rectangle. Constraining the video chain to avc1 also lands us at 1080p on
+    /// most videos, because that is where YouTube's H.264 ladder stops.
+    ///
+    /// **Audio is unconditional.** The audio chain has no filter that can eliminate every
+    /// candidate, so a video-only selection on the left can never produce a silent download.
     private static func formatString(for quality: VideoQuality) -> String {
         if quality == .audioOnly {
             return "bestaudio[ext=m4a]/bestaudio"
         }
-        if let cap = quality.heightCap, cap > 0 {
-            return [
-                // 1. Single combined progressive mp4 within the height cap (itag 18 for 360p).
-                "best[height<=\(cap)][ext=mp4]",
-                // 2. Same but any container (covers rare webm progressive).
-                "best[height<=\(cap)]",
-                // 3. Fall back to split DASH streams — our Swift-side mux joins them.
-                "bestvideo[height<=\(cap)][ext=mp4],bestaudio[ext=m4a]",
-                // 4. Whatever yt-dlp considers best as a last resort.
-                "best"
-            ].joined(separator: "/")
-        }
-        return "best[ext=mp4]/best/bestvideo[ext=mp4],bestaudio[ext=m4a]"
+        let video = [
+            "bestvideo[vcodec^=avc1][ext=mp4]",
+            "bestvideo[vcodec^=avc1]",
+            // Progressive H.264 — already carries audio, but we mux the separate audio track
+            // over it anyway rather than special-casing the shape.
+            "best[vcodec^=avc1][ext=mp4]",
+            // Last resort: a non-H.264 stream beats no download at all, and the Downloads
+            // screen will at least have something to play or delete.
+            "best[ext=mp4]",
+            "best"
+        ].joined(separator: "/")
+        return "\(video),bestaudio[ext=m4a]/bestaudio"
     }
 
     // MARK: - Networking gate + snapshots

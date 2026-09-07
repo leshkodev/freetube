@@ -24,7 +24,11 @@ struct CommentRow: View {
                     Text(comment.authorName).font(.caption.weight(.semibold))
                     Text(comment.publishedRelative).font(.caption2).foregroundStyle(.secondary)
                 }
-                Text(comment.bodyText).font(.subheadline)
+                // Scoped to the body text, not the row, so the like / dislike / reply
+                // buttons keep their own tap handling.
+                Text(comment.bodyText)
+                    .font(.subheadline)
+                    .textSelection(.enabled)
 
                 HStack(spacing: 16) {
                     Button(action: onLike) {

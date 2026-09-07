@@ -11,6 +11,9 @@ struct VideoRow: View {
     let video: Video
     var onTap: () -> Void = {}
     var showsMoreMenu: Bool = false
+    /// Extra caption line under the stats, for context the `Video` itself can't carry — the
+    /// local history list uses it for when the video was watched.
+    var footnote: String? = nil
 
     /// Playback count + relative upload date joined by a middle dot. Either half can be empty
     /// (older listings sometimes omit one), so we filter before joining to avoid stray separators.
@@ -72,6 +75,12 @@ struct VideoRow: View {
                     Text(statsLine)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let footnote {
+                    Text(footnote)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                         .lineLimit(1)
                 }
             }

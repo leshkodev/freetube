@@ -15,6 +15,10 @@ final class WatchHistoryEntry {
     /// resume-on-tap can skip entries that already reached the end. Default 0 — SwiftData
     /// lightweight migration fills existing rows with this on first read after the upgrade.
     var duration: TimeInterval = 0
+    /// View count as reported by YouTube when the video was played. Stored rather than
+    /// re-fetched so the history list renders offline and without N network calls. `nil` for
+    /// rows written before this column existed, and for sources that don't report one.
+    var viewCount: Int?
 
     init(
         videoID: String,
@@ -23,7 +27,8 @@ final class WatchHistoryEntry {
         thumbnailURL: URL?,
         watchedAt: Date = .now,
         lastPosition: TimeInterval = 0,
-        duration: TimeInterval = 0
+        duration: TimeInterval = 0,
+        viewCount: Int? = nil
     ) {
         self.videoID = videoID
         self.title = title
@@ -32,5 +37,6 @@ final class WatchHistoryEntry {
         self.watchedAt = watchedAt
         self.lastPosition = lastPosition
         self.duration = duration
+        self.viewCount = viewCount
     }
 }

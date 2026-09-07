@@ -5,36 +5,67 @@ import Observation
 @Observable
 @MainActor
 final class SettingsViewModel {
-    var preferences = UserPreferences()
+    /// Write-through target for every editable row below. Deliberately `@ObservationIgnored`:
+    /// `UserPreferences` is a `@AppStorage`-backed value facade whose setters are `nonmutating`,
+    /// so assigning through it never trips `@Observable`'s mutation hook and the Form would keep
+    /// rendering the pre-edit value until the view was rebuilt from scratch. The stored
+    /// properties below are the observable source of truth; each `didSet` persists to
+    /// `UserDefaults`.
+    @ObservationIgnored private var preferences = UserPreferences()
 
     var preferredQuality: VideoQuality {
-        get { preferences.preferredQuality }
-        set { preferences.preferredQuality = newValue }
+        didSet { preferences.preferredQuality = preferredQuality }
     }
 
     var appearanceMode: AppearanceMode {
-        get { preferences.appearanceMode }
-        set { preferences.appearanceMode = newValue }
+        didSet { preferences.appearanceMode = appearanceMode }
     }
 
     var allowCellularDownloads: Bool {
-        get { preferences.allowCellularDownloads }
-        set { preferences.allowCellularDownloads = newValue }
+        didSet { preferences.allowCellularDownloads = allowCellularDownloads }
     }
 
     var alwaysDownloadBeforePlayback: Bool {
-        get { preferences.alwaysDownloadBeforePlayback }
-        set { preferences.alwaysDownloadBeforePlayback = newValue }
+        didSet { preferences.alwaysDownloadBeforePlayback = alwaysDownloadBeforePlayback }
     }
 
     var autoplayNext: Bool {
-        get { preferences.autoplayNext }
-        set { preferences.autoplayNext = newValue }
+        didSet { preferences.autoplayNext = autoplayNext }
     }
 
     var prefetchNextInQueue: Bool {
-        get { preferences.prefetchNextInQueue }
-        set { preferences.prefetchNextInQueue = newValue }
+        didSet { preferences.prefetchNextInQueue = prefetchNextInQueue }
+    }
+
+    var restrictedSearchMode: Bool {
+        didSet { preferences.restrictedSearchMode = restrictedSearchMode }
+    }
+
+    var downloadCacheLimit: DownloadCacheLimit {
+        didSet {
+            preferences.downloadCacheLimit = downloadCacheLimit
+            // Apply the new cap immediately so the user doesn't have to download a new video to
+            // see eviction kick in. `DownloadsStore.enforceCacheLimit` no-ops on `.unlimited`
+            // (nil bytes) and posts the change notification once files have been removed.
+            DownloadsStore.shared.enforceCacheLimit(downloadCacheLimit.bytes)
+        }
+    }
+
+    var concurrentFragments: Int {
+        didSet { preferences.concurrentFragments = concurrentFragments }
+    }
+
+    init() {
+        let preferences = UserPreferences()
+        preferredQuality = preferences.preferredQuality
+        appearanceMode = preferences.appearanceMode
+        allowCellularDownloads = preferences.allowCellularDownloads
+        alwaysDownloadBeforePlayback = preferences.alwaysDownloadBeforePlayback
+        autoplayNext = preferences.autoplayNext
+        prefetchNextInQueue = preferences.prefetchNextInQueue
+        restrictedSearchMode = preferences.restrictedSearchMode
+        downloadCacheLimit = preferences.downloadCacheLimit
+        concurrentFragments = preferences.concurrentFragments
     }
 
     // MARK: - Diagnostics
@@ -54,27 +85,6 @@ final class SettingsViewModel {
 
     func clearLogFiles() {
         LogFileWriter.shared.clearAllLogs()
-    }
-
-    var restrictedSearchMode: Bool {
-        get { preferences.restrictedSearchMode }
-        set { preferences.restrictedSearchMode = newValue }
-    }
-
-    var downloadCacheLimit: DownloadCacheLimit {
-        get { preferences.downloadCacheLimit }
-        set {
-            preferences.downloadCacheLimit = newValue
-            // Apply the new cap immediately so the user doesn't have to download a new video to
-            // see eviction kick in. `DownloadsStore.enforceCacheLimit` no-ops on `.unlimited`
-            // (nil bytes) and posts the change notification once files have been removed.
-            DownloadsStore.shared.enforceCacheLimit(newValue.bytes)
-        }
-    }
-
-    var concurrentFragments: Int {
-        get { preferences.concurrentFragments }
-        set { preferences.concurrentFragments = newValue }
     }
 
     // MARK: - yt-dlp updater

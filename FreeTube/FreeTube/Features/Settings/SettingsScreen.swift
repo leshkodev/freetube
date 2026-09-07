@@ -43,6 +43,11 @@ struct SettingsScreen: View {
                     }
                     Toggle("Download before playback", isOn: Bindable(model).alwaysDownloadBeforePlayback)
                     Toggle("Autoplay next video", isOn: Bindable(model).autoplayNext)
+                    NavigationLink {
+                        LocalHistoryScreen()
+                    } label: {
+                        Label("Local playback history", systemImage: "clock.arrow.circlepath")
+                    }
                 } header: {
                     Text("Playback")
                 } footer: {
