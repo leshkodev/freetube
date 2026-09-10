@@ -298,9 +298,9 @@ struct DownloadsScreen: View {
                     toggleFavorite(item)
                 } label: {
                     if isFavorite(item.videoID) {
-                        Label("Remove from favorites", systemImage: "hand.thumbsup.fill")
+                        Label("- Local Favorites", systemImage: "star.fill")
                     } else {
-                        Label("Add to favorites", systemImage: "hand.thumbsup")
+                        Label("+ Local Favorites", systemImage: "star")
                     }
                 }
             }

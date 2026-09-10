@@ -1,25 +1,8 @@
 # FreeTube
 
-A native SwiftUI YouTube client for iOS. Cookie-based auth, AVPlayer playback, offline downloads, no Google API key.
+A native SwiftUI YouTube client for iOS. Cookie-based authentication, stream-first AVPlayer playback, offline downloads, floating mini player, YouTube Shorts, and universal media extraction — no Google API key required.
 
 For personal use, sideload, or TestFlight only — **not** for public App Store submission.
-
----
-
-## Changes in the `tankxu` branch
-
-This branch contains the iPhone-focused changes used by the `com.tankxu` build:
-
-- Changed the app bundle identifier and related namespaces to `com.tankxu`.
-- Fixed iOS download handling after the bundle identifier migration.
-- Made normal playback stream-first, so videos start without waiting for a complete download.
-- Kept **Download before playback** as an optional compatibility mode in Settings.
-- Automatically opens the expanded player when a video is selected.
-- Added **Retry** and **Download** recovery actions when a playable stream cannot be resolved.
-- Keeps **Download** in the player's More Actions menu at all times; the menu does not include a delete action.
-- Shows comments by default on the video page instead of opening the queue/playlist first.
-
-The upstream behavior and source remain available on `main`; all custom changes are maintained on the `tankxu` branch.
 
 ---
 
@@ -41,83 +24,83 @@ If you do not agree with these terms, do not install or use this software.
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="screenshots/01_search_recent_dark_gentleman.jpg" alt="Search tab with recent queries" width="260"><br>
-      <sub><b>Search</b> · recent queries pinned above the home feed</sub>
+      <img src="screenshots/01_videos_feed.png" alt="Videos Feed" width="260"><br>
+      <sub><b>Videos Feed</b> · Recommended feed with integrated search & mini player</sub>
     </td>
     <td align="center" width="33%">
-      <img src="screenshots/02_search_keyboard_dance_autocomplete.jpg" alt="Search autocomplete suggestions" width="260"><br>
-      <sub><b>Autocomplete</b> · live suggestions as you type</sub>
+      <img src="screenshots/02_shorts_feed.png" alt="Shorts Tab" width="260"><br>
+      <sub><b>Shorts Feed</b> · Dedicated vertical shorts feed with dedicated search</sub>
     </td>
     <td align="center" width="33%">
-      <img src="screenshots/03_search_results_dance_music.jpg" alt="Search results list" width="260"><br>
-      <sub><b>Results</b> · videos, playlists, channels in one list</sub>
+      <img src="screenshots/03_player_expanded.png" alt="Expanded Player" width="260"><br>
+      <sub><b>Expanded Player</b> · Top red progress bar, playback controls & comments</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="screenshots/05_player_dj_silviu_intro.jpg" alt="Full-screen player playing a video" width="260"><br>
-      <sub><b>Player</b> · LNPopupUI-driven expanded surface</sub>
+      <img src="screenshots/04_player_vertical.png" alt="Vertical Video Playback" width="260"><br>
+      <sub><b>Vertical Playback</b> · Aspect-ratio adaptive playback for Shorts & vertical videos</sub>
     </td>
     <td align="center">
-      <img src="screenshots/06_player_controls_club_mix.jpg" alt="Native AVPlayer transport controls" width="260"><br>
-      <sub><b>System controls</b> · scrubber, PiP, AirPlay, mute</sub>
+      <img src="screenshots/05_player_actions_menu.png" alt="Player Actions Menu" width="260"><br>
+      <sub><b>Player Actions</b> · Active resolution, cellular cap, stream refresh & local favorites</sub>
     </td>
     <td align="center">
-      <img src="screenshots/04_player_downloading_video.jpg" alt="Player showing in-flight yt-dlp download" width="260"><br>
-      <sub><b>Download fallback</b> · progress when a remote stream is unavailable</sub>
+      <img src="screenshots/06_mini_player.png" alt="Live Mini Player" width="260"><br>
+      <sub><b>Live Mini Player</b> · Real-time preview, marquee title, progress bar & close button</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="screenshots/07_library_account_andrew_breus.jpg" alt="Library tab signed in" width="260"><br>
-      <sub><b>Library</b> · history, playlists, liked, Watch Later</sub>
+      <img src="screenshots/07_downloads.png" alt="Downloads Manager" width="260"><br>
+      <sub><b>Downloads Manager</b> · In-flight transfer queue, saved media & badge counters</sub>
     </td>
     <td align="center">
-      <img src="screenshots/13_downloads_saved_videos.jpg" alt="Saved-on-device downloads list" width="260"><br>
-      <sub><b>Downloads</b> · saved videos, offline-playable</sub>
+      <img src="screenshots/08_link_downloader.png" alt="Universal Link Downloader" width="260"><br>
+      <sub><b>Universal Link Tab</b> · Extract & download media from ~2,000 sites via yt-dlp</sub>
     </td>
     <td align="center">
-      <img src="screenshots/08_downloads_transfer_queue.jpg" alt="Transfer queue with progress" width="260"><br>
-      <sub><b>Transfer queue</b> · active downloads with cancel</sub>
+      <img src="screenshots/09_settings_account.png" alt="Account and Library" width="260"><br>
+      <sub><b>Account & Library</b> · Google account info, playlists, history & subscriptions</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="screenshots/10_link_paste_url.jpg" alt="Link tab with URL field" width="260"><br>
-      <sub><b>Link</b> · paste any URL from ~2,000 yt-dlp sites</sub>
+      <img src="screenshots/10_settings_playback.png" alt="Playback and Favorites Settings" width="260"><br>
+      <sub><b>Playback Settings</b> · Wi-Fi/cellular quality profiles, progress bar & local favorites</sub>
     </td>
     <td align="center">
-      <img src="screenshots/11_link_preview_instagram_reel.jpg" alt="Format picker for an Instagram reel" width="260"><br>
-      <sub><b>Preview</b> · pick format + transcode options</sub>
+      <img src="screenshots/11_settings_language.png" alt="Language Settings Screen" width="260"><br>
+      <sub><b>Language Settings</b> · In-app dynamic localization (7 languages supported)</sub>
     </td>
-    <td align="center">
-      <img src="screenshots/09_settings_downloads_ytdlp.jpg" alt="Settings showing yt-dlp version" width="260"><br>
-      <sub><b>Settings</b> · cache limits + yt-dlp auto-refresh</sub>
-    </td>
+    <td align="center"></td>
   </tr>
 </table>
 
-<sub>Screenshots taken on iPhone 17 Pro · iOS 26 · dark appearance is the only mode.</sub>
+<sub>Screenshots captured on iPhone · Dark appearance.</sub>
 
 ---
 
 ## Status
 
-| Area | Status |
-|---|---|
-| Home / Search / Video detail | ✓ |
-| Login (Google cookies via WKWebView) | ✓ |
-| Subscriptions / Library / History | ✓ |
-| Channel screen / Playlist screen | ✓ |
-| Like / dislike / save-to-playlist | ✓ |
-| Comments (read / write / reply / rate / translate) | ✓ |
-| Background audio + lock-screen controls + AirPlay + PiP | ✓ |
-| Downloads (user-initiated + implicit during playback) | ✓ |
-| Three-tier playback fallback for PoT-locked content | ✓ |
-| "Link" tab — universal downloader for ~2,000 sites via yt-dlp | ✓ |
-| Localization: en / es / ru / fr / de | ✓ |
-| CarPlay | ✗ |
-| Chromecast | ✗ (out of scope) |
+| Area | Status | Description |
+|---|---|---|
+| **Videos Feed** | ✓ | Search with live suggestions, feed caching, floating "New videos" update pill |
+| **YouTube Shorts** | ✓ | Dedicated Shorts tab, waterfall grid feed, swipe/flick paging with prefetching |
+| **Video Player** | ✓ | Stream-first AVPlayer (DASH / HLS), top red progress bar, orientation auto-rotation |
+| **Player Controls & Actions** | ✓ | Real-time resolution display (`Auto (1080p)`), cellular cap, stream refresh, selectable/copyable description |
+| **Adaptive Streaming** | ✓ | Independent quality preferences for Wi-Fi and Cellular networks (e.g. 480p cap on cellular data) |
+| **Floating Mini Player** | ✓ | Live video thumbnail preview, marquee scrolling title, synced red progress bar, dismiss button |
+| **Local Favorites** | ✓ | Fully decoupled from YouTube Likes; persistent local bookmarking via SwiftData |
+| **Watch History** | ✓ | Local SwiftData playback history with daily grouping, 30-day filter cache & mark-as-watched |
+| **Google Login & Library** | ✓ | Ephemeral WKWebView cookie auth, Subscriptions, Playlists, Liked videos, Watch Later |
+| **Comments** | ✓ | Read, write, reply, rate, and translate comments |
+| **Background Audio & PiP** | ✓ | Lock-screen media controls, Now Playing metadata, AirPlay, Picture-in-Picture |
+| **Downloads Manager** | ✓ | In-flight transfer queue, quality-matched downloads, parallel fragments, cache auto-eviction |
+| **"Link" Downloader** | ✓ | Universal extractor & downloader for ~2,000 sites via embedded yt-dlp + FFmpeg muxing |
+| **Localization** | ✓ | 7 languages: English, 简体中文, 繁體中文, Deutsch, Español, Français, Русский |
+| **CarPlay** | ✗ | Planned |
+| **Chromecast** | ✗ | Out of scope (AirPlay supported) |
 
 ---
 
@@ -125,14 +108,14 @@ If you do not agree with these terms, do not install or use this software.
 
 - Xcode 15 or later
 - iOS 17.0 or later (real device recommended — Python / yt-dlp work, but Simulator can be flaky for ffmpeg-heavy paths)
-- A Google account (or family-managed account); login is performed inside the app via a WebView
+- A Google account (or family-managed account); login is performed inside the app via an ephemeral WebView
 
 ---
 
 ## Build
 
 ```bash
-git clone <this repo>
+git clone https://github.com/ZPVIP/freetube.git
 open FreeTube/FreeTube.xcodeproj
 ```
 
@@ -175,7 +158,7 @@ See `CLAUDE.md` § 6 for the exact mapping from YouTubeKit response types to ser
 | Stream extraction | [`kewlbear/YoutubeDL-iOS`](https://github.com/kewlbear/YoutubeDL-iOS) (yt-dlp via PythonKit) |
 | In-process ffmpeg | `FFmpegSupport` |
 | Playback | `AVFoundation` / `AVKit` (`AVQueuePlayer`, `AVPlayerViewController`, `AVPictureInPictureController`) |
-| Mini / expanded player | `LNPopupUI` |
+| Mini / expanded player | `LNPopupUI` + Custom Floating Mini Player |
 | Now-playing animation | `SwimplyPlayIndicator` |
 | Images | `Kingfisher` |
 | Persistence | `SwiftData` (`@Model` + `@ModelActor` writer for history/favorites/search) + file extended attributes for downloads metadata |
@@ -186,9 +169,7 @@ See `CLAUDE.md` § 6 for the exact mapping from YouTubeKit response types to ser
 
 ## Playback pipeline
 
-Playback is stream-first. Existing offline files play locally; otherwise AVPlayer starts from HLS
-or a progressive URL. The persistent yt-dlp pipeline is reserved for explicit downloads, the
-optional download-before-playback setting, and the compatibility fallback when streaming fails.
+Playback is stream-first. Existing offline files play locally; otherwise AVPlayer starts from HLS, DASH, or progressive streams. The persistent yt-dlp pipeline is reserved for explicit offline downloads, the optional download-before-playback setting, and the compatibility fallback when streaming fails.
 
 ```
 User taps a video
@@ -196,20 +177,86 @@ User taps a video
         ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ Preferred: AVPlayer streaming (no local file)               │
-│   iOS HLS → iOS progressive → TVHTML5 HLS/progressive       │
-│   Starts without waiting for a complete download            │
+│   • Stream-first DASH / HLS / progressive streams           │
+│   • Starts playback immediately without waiting to download │
+│   • Independent Wi-Fi and Cellular quality limits           │
+│   • Real-time resolution display & stream refresh           │
+│   • Top red progress bar & playback position persistence    │
 └─────────────────────────────────────────────────────────────┘
-        │   unavailable
+        │   unavailable / user taps download
         ▼
 ┌─────────────────────────────────────────────────────────────┐
-│ Fallback: yt-dlp / YouTubeKit download → local mp4          │
-│   Mux video+audio in Swift via FFmpegRunner (-c copy)       │
-│   Persists metadata to file xattrs (DownloadsStore)         │
+│ Fallback / Offline: yt-dlp / YouTubeKit download → mp4      │
+│   • Downloads video matching selected playback resolution   │
+│   • Mux video + audio in Swift via FFmpegRunner (-c copy)   │
+│   • Persists metadata to file xattrs (DownloadsStore)       │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-Normal viewing does not create an offline file. Use the Download button when a video should remain
-available offline.
+Normal viewing does not create an offline file. Use the Download button when a video should remain available offline.
+
+---
+
+## YouTube Shorts
+
+FreeTube provides a native, streamlined YouTube Shorts experience:
+
+- **Dedicated Shorts Tab:** Dual-column waterfall grid feed with search tailored for short-form content.
+- **Gesture Paging:** Seamless swipe and flick vertically on video playback to browse sequentially through the feed.
+- **Instant Prefetching:** The next video stream and poster thumbnail preload in the background to eliminate black frames and buffer stalls during rapid swiping.
+- **Aspect-Ratio Adaptation:** Automatic orientation handling and viewport scaling to deliver an optimal full-screen vertical experience.
+
+---
+
+## Downloads & Media Management
+
+FreeTube provides multiple paths for offline and cross-platform media saving:
+
+1. **Explicit Video Download (Download button):** Saves the selected video at priority `.background`, automatically matching the user's active playback resolution.
+2. **Playback Fallback / Opt-in:** Used at priority `.userInitiated` only when remote streaming is unavailable or when "Download before playback" is enabled.
+3. **"Link" Universal Downloader:** Paste any URL from ~2,000 sites supported by yt-dlp (Vimeo, Twitter/X, TikTok, SoundCloud, Instagram, etc.). `YtDlpInfoService` inspects available formats, renders an interactive format picker, and downloads via `URLDownloadManager`. Optional on-device transcoding to H.264 / MP3 via FFmpeg's `h264_videotoolbox` and `libmp3lame` encoders.
+
+`PythonRunner` implements a two-bucket priority queue: explicit playback taps immediately take precedence over queued background operations.
+
+All downloaded files land in the **Documents root** and are visible in the iOS Files app under "On My iPhone" (gated by `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` in Info.plist). Metadata (title, channel, original URL, compressed thumbnail, duration) travels with each file as an **extended filesystem attribute (`xattr`)** — keeping the filesystem self-contained without fragile sidecar databases.
+
+---
+
+## Settings & Customization
+
+- **Playback & Network:**
+  - **Quality on Wi-Fi:** Preferred resolution limit over Wi-Fi (`Auto`, `1080p`, `720p`, `480p`, etc.).
+  - **Quality on Cellular:** Dedicated bandwidth-saving resolution cap (`480p`, `720p`, etc.) when streaming over mobile data.
+  - **Download before playback:** Restores persistent offline-first playback mode.
+  - **Autoplay next video:** Automatically queues and plays subsequent recommended items.
+  - **Rotate full screen to fit video:** Intelligently rotates the display to match the video's aspect ratio (landscape for standard videos, portrait for vertical ones), even with system Orientation Lock engaged.
+  - **Show top progress bar:** Displays a persistent red progress indicator along the top edge of the player.
+  - **Show close button in player:** Adds an explicit close pill button at the bottom of the video player in addition to swipe-down collapse gestures.
+- **History & Favorites:**
+  - **Local Favorites:** Star videos directly to local storage via SwiftData, cleanly decoupled from YouTube's remote Likes.
+  - **Local Playback History:** Device-side chronological history grouped by day, complete with a 30-day filter cache and mark-as-watched tracking.
+- **Downloads:**
+  - **Allow cellular data:** Restricts background downloads to Wi-Fi unless explicitly permitted.
+  - **Prefetch next video:** Downloads the subsequent queued item ahead of time (available in download-before-playback mode).
+  - **Parallel fragments:** Configurable yt-dlp concurrent download fragments (1 to 16).
+  - **Cache limit:** Configurable storage ceiling with automatic FIFO eviction when exceeded.
+  - **On-Device yt-dlp Updater:** Check and update the embedded Python yt-dlp core directly on-device.
+
+---
+
+## Localization
+
+`Localizable.xcstrings` provides comprehensive localization for 7 languages:
+
+- **English** (`en`)
+- **Simplified Chinese** (`zh-Hans` / 简体中文)
+- **Traditional Chinese** (`zh-Hant` / 繁體中文)
+- **German** (`de` / Deutsch)
+- **Spanish** (`es` / Español)
+- **French** (`fr` / Français)
+- **Russian** (`ru` / Русский)
+
+Language selection can be dynamically updated in **Settings → Language** with immediate in-app UI refresh, completely independent of the system's global language setting.
 
 ---
 
@@ -267,47 +314,15 @@ Cookies typically last 1-2 weeks of inactivity. There is no refresh mechanism �
 
 ---
 
-## Downloads
-
-Two paths into `DownloadManager.ensureDownloaded`:
-
-1. **Explicit (Download button).** Saves the selected video at priority `.background`.
-2. **Playback fallback / opt-in.** Used at priority `.userInitiated` only when remote streaming is unavailable or Download before playback is enabled.
-
-Plus a third entry point for non-YouTube content:
-
-3. **"Link" tab.** Paste any URL from one of ~2,000 sites yt-dlp supports (Vimeo, Twitter/X, TikTok, SoundCloud, Instagram, …). `YtDlpInfoService` probes via `extract_info`, the Preview screen renders a format picker, and the chosen variant is downloaded by `URLDownloadManager`. Optional on-device transcode to H.264 / MP3 via FFmpeg's `h264_videotoolbox` and `libmp3lame` encoders.
-
-`PythonRunner` has a two-bucket priority queue. Play taps jump ahead of any queued background work (Download All, prefetch). It cannot preempt the currently-running yt-dlp — Python has no safe interrupt point.
-
-All downloaded files land at the **Documents root** and are visible in the iOS Files app under "On My iPhone" (gated by `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` in Info.plist). Metadata (title, channel, original URL, compressed thumbnail, duration) travels with each file as an **extended attribute** — no SwiftData row, no sidecar files.
-
-Settings:
-- **Allow cellular data** (default on) — `NWPathMonitor` gates `ensureDownloaded`.
-- **Download before playback** (default off) — restores persistent download-first playback.
-- **Prefetch next video** — available only in download-before-playback mode.
-- **Concurrent fragments** — yt-dlp `--concurrent-fragments`, default 4.
-- **Download cache limit** — bytes. When exceeded, oldest downloads get evicted.
-
----
-
-## Localization
-
-`Localizable.xcstrings` is fully translated for **English / Spanish / Russian / French / German** (236 keys).
-
-To add a string: use `String(localized:)` / `LocalizedStringKey` in code, build once, then translate the new `state: "new"` entries in the catalog.
-
----
-
 ## What this app does not do
 
 Honest list:
 
 - **Doesn't bypass YouTube's PoT enforcement.** Affected content streams via HLS instead of downloading. (N-cipher *is* solved in-process via the JSC bridge.)
 - **Doesn't attempt App Store distribution.** Sideload, TestFlight, or personal use only.
-- **Doesn't include analytics, telemetry, or remote logging.** Everything goes to `os.Logger`.
-- **Doesn't have a refresh-token flow.** Cookies expire, you re-login.
-- **Doesn't support Chromecast / Google Cast.** AirPlay only.
+- **Doesn't include analytics, telemetry, or remote tracking.** Everything logs locally to `os.Logger`.
+- **Doesn't have a refresh-token flow.** When session cookies expire, simply sign in again.
+- **Doesn't support Chromecast / Google Cast.** AirPlay is fully supported.
 - **Doesn't have CarPlay** yet.
 
 ---
@@ -326,11 +341,18 @@ FreeTube/                    # The Xcode workspace
     │   ├── Persistence/     # @Model types + PersistenceWriter @ModelActor + DownloadsStore (xattr-backed)
     │   ├── JavaScript/      # JS bridge for yt-dlp's deno-shaped n-cipher solver
     │   └── Models/          # Domain types
-    ├── Features/            # One folder per screen, Screen + ViewModel
+    ├── Features/            # One folder per screen (Screen + ViewModel)
+    │   ├── Home/            # Videos feed, search, and update pill
+    │   ├── Shorts/          # Shorts feed, paging gestures & prefetch
+    │   ├── VideoDetail/     # Expanded player, comments & related items
+    │   ├── Library/         # Local playback history & local favorites
+    │   ├── Downloads/       # Transfer queue & offline management
+    │   ├── Fetch/           # Universal "Link" media extractor
+    │   └── Settings/        # Playback, network quality, language & downloads settings
     ├── UI/
-    │   ├── Player/          # FullScreenPlayer, PlayerSurface, progress overlay
-    │   ├── Components/      # Cards, rows, sheets
-    │   └── Modifiers/       # ErrorToastModifier
+    │   ├── Player/          # FullScreenPlayer, PlayerSurface, progress overlay, MiniPlayer
+    │   ├── Components/      # Cards, rows, sheets, pills
+    │   └── Modifiers/       # UI modifiers
     └── Localizable.xcstrings
 ```
 

@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import Observation
 import OSLog
@@ -63,6 +64,19 @@ final class SearchViewModel {
             )
         } catch {
             errorState = ErrorState(from: error)
+        }
+    }
+
+    func removeVideo(videoID: String) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            guard let res = results else { return }
+            let filtered = res.videos.filter { $0.id != videoID }
+            results = SearchResult(
+                videos: filtered,
+                channels: res.channels,
+                playlists: res.playlists,
+                continuationToken: res.continuationToken
+            )
         }
     }
 

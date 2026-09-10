@@ -4,10 +4,17 @@ import SwiftUI
 /// Lightweight user preferences stored in `UserDefaults` via `@AppStorage`. Use this for primitive flags only;
 /// anything queryable belongs in SwiftData.
 struct UserPreferences {
-    /// Default to 360p on a fresh install — it's the only YouTube format that ships as a single
-    /// combined progressive mp4 (itag 18), so downloads complete fast and skip the Swift-side
-    /// ffmpeg mux step. Users can bump it higher in Settings.
-    @AppStorage("preferredQuality") var preferredQualityRaw: String = VideoQuality.p360.rawValue
+    /// Playback quality on Wi-Fi. Defaults to `auto`, which lets AVPlayer's adaptive bitrate
+    /// logic pick a variant up to 1080p.
+    /// Both keys are new, so an install that had the old single `preferredQuality` starts from
+    /// these defaults rather than carrying that value over. Seeding them from the old key was
+    /// written and then removed: it could not be verified, because the simulator resets the
+    /// app's `UserDefaults` domain on reinstall, so the legacy key read back nil there no
+    /// matter what the code did. A one-time reset of two settings the user can see and change
+    /// beats shipping a migration nobody has watched run.
+    @AppStorage("preferredQualityWifi") var preferredQualityWifiRaw: String = VideoQuality.auto.rawValue
+    /// Defaults lower than Wi-Fi, since spending less data off Wi-Fi is the point of the split.
+    @AppStorage("preferredQualityCellular") var preferredQualityCellularRaw: String = VideoQuality.p480.rawValue
     /// Stream immediately by default. Users who prefer every watched video to remain available
     /// offline can opt into the legacy download-before-playback behavior in Settings.
     @AppStorage("alwaysDownloadBeforePlayback") var alwaysDownloadBeforePlayback: Bool = false
@@ -19,6 +26,18 @@ struct UserPreferences {
     /// cellular); fresh key here so the default flips cleanly for existing installs.
     @AppStorage("allowCellularDownloads") var allowCellularDownloads: Bool = true
     @AppStorage("autoplayNext") var autoplayNext: Bool = true
+    /// Turn the interface to match the video's shape when it goes full screen, even when the
+    /// device's Orientation Lock is on. On by default, because a wide video shown upright on a
+    /// locked phone wastes most of the screen and going full screen is an explicit request for
+    /// the picture to be as large as possible. `FullScreenOrientation` documents why an app is
+    /// allowed to override the lock at all.
+    @AppStorage("autoRotateFullScreen") var autoRotateFullScreen: Bool = true
+    /// When true (default), renders a thin red progress bar at the top of the video in both
+    /// windowed mode (2pt above video) and fullscreen mode (1pt overlay).
+    @AppStorage("showTopProgressBar") var showTopProgressBar: Bool = true
+    /// When true (default), displays the bottom "Close" button on the video player screen.
+    /// When disabled, users can collapse the player by swiping down on the video surface.
+    @AppStorage("showPlayerCloseButton") var showPlayerCloseButton: Bool = true
     /// When true, `LogFileWriter` opens a new file under `Documents/Logs/` on every app
     /// launch and mirrors the unified-log entries for our subsystem into it. Useful for
     /// capturing diagnostic traces from TestFlight / sideload installs where Console.app
@@ -30,8 +49,9 @@ struct UserPreferences {
     /// queue) can flip this off in Settings.
     @AppStorage("prefetchNextInQueue") var prefetchNextInQueue: Bool = true
     @AppStorage("restrictedSearchMode") var restrictedSearchMode: Bool = false
+    @AppStorage("appLanguage") var appLanguageRaw: String = AppLanguage.system.rawValue
     @AppStorage("appearanceMode") var appearanceModeRaw: String = AppearanceMode.system.rawValue
-    @AppStorage("downloadCacheLimit") var downloadCacheLimitRaw: String = DownloadCacheLimit.unlimited.rawValue
+    @AppStorage("downloadCacheLimit") var downloadCacheLimitRaw: String = DownloadCacheLimit.gb5.rawValue
     /// `--concurrent-fragments` value passed to yt-dlp. Higher values fetch more DASH/HLS chunks
     /// in parallel within a single download, cutting wall-clock time. Defaults to 4 — a good
     /// balance for cellular and consumer Wi-Fi. Values above 8 risk YouTube rate-limiting.
@@ -59,9 +79,26 @@ struct UserPreferences {
     /// and (c) keeping it in `UserDefaults` matches the rest of this struct's conventions.
     @AppStorage("recentFetchURLs") var recentFetchURLsJSON: String = "[]"
 
+    var preferredQualityWifi: VideoQuality {
+        get { VideoQuality(rawValue: preferredQualityWifiRaw) ?? .auto }
+        nonmutating set { preferredQualityWifiRaw = newValue.rawValue }
+    }
+
+    var preferredQualityCellular: VideoQuality {
+        get { VideoQuality(rawValue: preferredQualityCellularRaw) ?? .auto }
+        nonmutating set { preferredQualityCellularRaw = newValue.rawValue }
+    }
+
+    /// The quality that applies to the connection the device is on right now. Every playback
+    /// path reads this rather than either stored value, so the choice follows the network
+    /// without any caller having to know which one it is on.
     var preferredQuality: VideoQuality {
-        get { VideoQuality(rawValue: preferredQualityRaw) ?? .auto }
-        nonmutating set { preferredQualityRaw = newValue.rawValue }
+        NetworkMonitor.shared.isOnWiFi ? preferredQualityWifi : preferredQualityCellular
+    }
+
+    var appLanguage: AppLanguage {
+        get { AppLanguage(rawValue: appLanguageRaw) ?? .system }
+        nonmutating set { appLanguageRaw = newValue.rawValue }
     }
 
     var appearanceMode: AppearanceMode {
@@ -70,7 +107,7 @@ struct UserPreferences {
     }
 
     var downloadCacheLimit: DownloadCacheLimit {
-        get { DownloadCacheLimit(rawValue: downloadCacheLimitRaw) ?? .unlimited }
+        get { DownloadCacheLimit(rawValue: downloadCacheLimitRaw) ?? .gb5 }
         nonmutating set { downloadCacheLimitRaw = newValue.rawValue }
     }
 

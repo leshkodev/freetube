@@ -2,9 +2,14 @@ import SwiftUI
 import WebKit
 
 @available(iOS 17.0, *)
+@MainActor
 struct LoginScreen: View {
-    @StateObject private var coordinator = LoginCoordinator()
+    @ObservedObject var coordinator: LoginCoordinator
     @Environment(\.dismiss) private var dismiss
+
+    init(coordinator: LoginCoordinator) {
+        self.coordinator = coordinator
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,8 +28,21 @@ struct LoginScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        coordinator.cleanup()
+                        dismiss()
+                    }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        coordinator.reload()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .onDisappear {
+                coordinator.cleanup()
             }
             .onChange(of: coordinator.state) { _, new in
                 if case .succeeded = new { dismiss() }

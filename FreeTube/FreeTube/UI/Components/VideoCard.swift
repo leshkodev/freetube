@@ -11,6 +11,7 @@ struct VideoCard: View {
     let video: Video
     var onTap: () -> Void = {}
     var showsMoreMenu: Bool = false
+    var onHide: (() -> Void)? = nil
 
     /// Channel name plus the playback count and relative upload date. Joined by middle dots so
     /// the line reads naturally and any missing segment is dropped without leaving stray
@@ -93,7 +94,7 @@ struct VideoCard: View {
             .buttonStyle(.plain)
 
             if showsMoreMenu {
-                VideoMoreActionsMenu(video: video)
+                VideoMoreActionsMenu(video: video, onHide: onHide)
             }
         }
         .padding(.horizontal)

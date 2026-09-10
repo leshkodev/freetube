@@ -20,6 +20,7 @@ final class SessionManager {
             client.applyCookies(header)
             AuthState.shared.status = .loggedIn(displayName: nil)
             log.info("[session] bootstrap: header found in keychain (length=\(header.count, privacy: .public)) → applied to client, status=.loggedIn")
+            syncSubscriptionsInBackground()
         } else {
             AuthState.shared.status = .loggedOut
             log.info("[session] bootstrap: no cookies on disk — status=.loggedOut")
@@ -35,6 +36,7 @@ final class SessionManager {
         client.applyCookies(header)
         AuthState.shared.status = .loggedIn(displayName: nil)
         log.info("[session] signIn complete → status=.loggedIn")
+        syncSubscriptionsInBackground()
     }
 
     func signOut() async {
@@ -45,9 +47,10 @@ final class SessionManager {
         // also be invalid. `ensureVisitorData` below seeds a fresh one for the anonymous session.
         client.clearVisitorData()
         await client.ensureVisitorData()
-        // Wipe the local subscriptions cache so the next signed-in user doesn't see the previous
-        // account's channels marked as "subscribed".
+        // Wipe the local subscriptions and likes cache so the next signed-in user doesn't see the previous
+        // account's state.
         SubscriptionRegistry.shared.clear()
+        LikedVideosRegistry.shared.clear()
         AuthState.shared.status = .loggedOut
         log.info("[session] signOut complete → status=.loggedOut")
     }
@@ -56,5 +59,25 @@ final class SessionManager {
     func handleExpiredSession() async {
         log.error("[session] expired — clearing cookies and routing to login")
         await signOut()
+    }
+
+    private func syncSubscriptionsInBackground() {
+        Task {
+            do {
+                let service = SubscriptionService()
+                let page = try await service.fetchSubscriptionsPage()
+                var allChannels = page.channels
+                var token = page.continuationToken
+                while let currentToken = token {
+                    let nextPage = try await service.fetchSubscriptionsMore(continuation: currentToken)
+                    allChannels.append(contentsOf: nextPage.channels)
+                    token = nextPage.continuationToken
+                }
+                SubscriptionRegistry.shared.seed(allChannels.map(\.id))
+                log.info("[session] background synced \(allChannels.count, privacy: .public) subscriptions")
+            } catch {
+                log.notice("[session] background subscriptions sync skipped: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 }

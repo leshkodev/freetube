@@ -5,6 +5,7 @@ import Kingfisher
 struct AccountScreen: View {
     @State private var model = AccountViewModel()
     @State private var showingLogin = false
+    @StateObject private var loginCoordinator = LoginCoordinator()
 
     var body: some View {
         NavigationStack {
@@ -69,7 +70,7 @@ struct AccountScreen: View {
             .navigationTitle("Account")
             .task { await model.load() }
             .sheet(isPresented: $showingLogin) {
-                LoginScreen()
+                LoginScreen(coordinator: loginCoordinator)
                     .onDisappear { Task { await model.load() } }
             }
             .errorToast(Bindable(model).errorState)

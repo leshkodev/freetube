@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// **Search** tab. The bottom bar's primary tab; combines three things in one screen:
+/// **Videos** tab. The bottom bar's primary tab; combines three things in one screen:
 ///   1. A search field (native `.searchable` on iOS/iPadOS, inline capsule on Mac).
 ///   2. A "Recent searches" section showing the last 10 queries with a Clear button.
 ///   3. The home video feed below.
@@ -52,7 +52,8 @@ struct HomeScreen: View {
                     }
                 }
             }
-            .navigationTitle("Search")
+            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.pendingNewCount)
+            .navigationTitle("Videos")
             .modifier(ConditionalSearchable(
                 text: $searchModel.query,
                 enabled: !MacIntegration.isRunningOnMac,
@@ -78,6 +79,13 @@ struct HomeScreen: View {
             .task {
                 if model.sections.isEmpty { await model.load() }
             }
+            .onAppear {
+                model.hasBeenViewed = true
+                model.isVisible = true
+            }
+            .onDisappear {
+                model.isVisible = false
+            }
             // Reload the home feed whenever the auth status flips. After sign-in the
             // YouTubeModel has cookies attached, so `HomeScreenResponse` returns the user's
             // personalized feed (subscriptions, watch history hints, etc.) instead of the
@@ -95,6 +103,18 @@ struct HomeScreen: View {
     @ViewBuilder
     private var homeFeed: some View {
         List {
+            if !isSearchActive, let count = model.pendingNewCount, count > 0 {
+                NewVideosPill(count: count) {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        model.applyPendingVideos()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 10, trailing: 0))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
+
             if !history.isEmpty {
                 recentSearchesSection
             }
@@ -119,7 +139,14 @@ struct HomeScreen: View {
                 }
 
                 ForEach(section.videos) { video in
-                    VideoCard(video: video, onTap: { player.load(video) }, showsMoreMenu: true)
+                    VideoCard(
+                        video: video,
+                        onTap: { player.load(video) },
+                        showsMoreMenu: true,
+                        onHide: {
+                            model.removeVideo(videoID: video.id)
+                        }
+                    )
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 12, trailing: 0))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)

@@ -13,8 +13,12 @@ final class SettingsViewModel {
     /// `UserDefaults`.
     @ObservationIgnored private var preferences = UserPreferences()
 
-    var preferredQuality: VideoQuality {
-        didSet { preferences.preferredQuality = preferredQuality }
+    var preferredQualityWifi: VideoQuality {
+        didSet { preferences.preferredQualityWifi = preferredQualityWifi }
+    }
+
+    var preferredQualityCellular: VideoQuality {
+        didSet { preferences.preferredQualityCellular = preferredQualityCellular }
     }
 
     var appearanceMode: AppearanceMode {
@@ -31,6 +35,18 @@ final class SettingsViewModel {
 
     var autoplayNext: Bool {
         didSet { preferences.autoplayNext = autoplayNext }
+    }
+
+    var autoRotateFullScreen: Bool {
+        didSet { preferences.autoRotateFullScreen = autoRotateFullScreen }
+    }
+
+    var showTopProgressBar: Bool {
+        didSet { preferences.showTopProgressBar = showTopProgressBar }
+    }
+
+    var showPlayerCloseButton: Bool {
+        didSet { preferences.showPlayerCloseButton = showPlayerCloseButton }
     }
 
     var prefetchNextInQueue: Bool {
@@ -57,11 +73,15 @@ final class SettingsViewModel {
 
     init() {
         let preferences = UserPreferences()
-        preferredQuality = preferences.preferredQuality
+        preferredQualityWifi = preferences.preferredQualityWifi
+        preferredQualityCellular = preferences.preferredQualityCellular
         appearanceMode = preferences.appearanceMode
         allowCellularDownloads = preferences.allowCellularDownloads
         alwaysDownloadBeforePlayback = preferences.alwaysDownloadBeforePlayback
         autoplayNext = preferences.autoplayNext
+        autoRotateFullScreen = preferences.autoRotateFullScreen
+        showTopProgressBar = preferences.showTopProgressBar
+        showPlayerCloseButton = preferences.showPlayerCloseButton
         prefetchNextInQueue = preferences.prefetchNextInQueue
         restrictedSearchMode = preferences.restrictedSearchMode
         downloadCacheLimit = preferences.downloadCacheLimit

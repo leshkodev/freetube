@@ -28,17 +28,17 @@ final class SearchService: SearchServicing {
         log.info("Search query=\(query, privacy: .public) restricted=\(restricted, privacy: .public)")
         do {
             if restricted {
-                let response = try await SearchResponse.Restricted.sendThrowingRequest(
+                let response = try await InclusiveSearchResponse.Restricted.sendThrowingRequest(
                     youtubeModel: client.model,
                     data: [.query: query]
                 )
-                return mapResults(response.results, continuation: response.continuationToken)
+                return mapResults(response.page)
             } else {
-                let response = try await SearchResponse.sendThrowingRequest(
+                let response = try await InclusiveSearchResponse.sendThrowingRequest(
                     youtubeModel: client.model,
                     data: [.query: query]
                 )
-                return mapResults(response.results, continuation: response.continuationToken)
+                return mapResults(response.page)
             }
         } catch {
             throw YouTubeServiceError.network(error)
@@ -47,11 +47,11 @@ final class SearchService: SearchServicing {
 
     func fetchMore(continuation: String) async throws -> SearchResult {
         do {
-            let response = try await SearchResponse.Continuation.sendThrowingRequest(
+            let response = try await InclusiveSearchResponse.Continuation.sendThrowingRequest(
                 youtubeModel: client.model,
                 data: [.continuation: continuation]
             )
-            return mapResults(response.results, continuation: response.continuationToken)
+            return mapResults(response.page)
         } catch {
             throw YouTubeServiceError.network(error)
         }
@@ -69,19 +69,14 @@ final class SearchService: SearchServicing {
         }
     }
 
-    private func mapResults(_ results: [any YTSearchResult], continuation: String?) -> SearchResult {
-        var videos: [Video] = []
-        var channels: [Channel] = []
-        var playlists: [Playlist] = []
-        for result in results {
-            if let yt = result as? YTVideo {
-                videos.append(Mappers.video(from: yt))
-            } else if let yt = result as? YTChannel {
-                channels.append(Mappers.channel(from: yt))
-            } else if let yt = result as? YTPlaylist {
-                playlists.append(Mappers.playlist(from: yt))
-            }
-        }
-        return SearchResult(videos: videos, channels: channels, playlists: playlists, continuationToken: continuation)
+    private func mapResults(_ page: RendererScan.Page) -> SearchResult {
+        let shortsCount = page.videos.lazy.filter(\.isShort).count
+        log.info("Search decoded videos=\(page.videos.count, privacy: .public) shorts=\(shortsCount, privacy: .public) channels=\(page.channels.count, privacy: .public) playlists=\(page.playlists.count, privacy: .public)")
+        return SearchResult(
+            videos: page.videos.map { Mappers.video(from: $0.video, isShort: $0.isShort) },
+            channels: page.channels.map { Mappers.channel(from: $0) },
+            playlists: page.playlists.map { Mappers.playlist(from: $0) },
+            continuationToken: page.continuationToken
+        )
     }
 }

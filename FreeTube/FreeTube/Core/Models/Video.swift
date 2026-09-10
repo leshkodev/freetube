@@ -60,7 +60,7 @@ extension Video {
 
 extension Video {
     var durationString: String {
-        guard let duration else { return "" }
+        guard let duration, duration > 0 else { return "" }
         let total = Int(duration)
         let hours = total / 3600
         let minutes = (total % 3600) / 60
@@ -75,8 +75,6 @@ extension Video {
     /// API didn't return a count, so callers can hide the label entirely.
     var viewCountString: String {
         guard let viewCount, viewCount > 0 else { return "" }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
         if viewCount >= 1_000_000_000 {
             return "\(trim(Double(viewCount) / 1_000_000_000))B views"
         }
@@ -97,3 +95,5 @@ extension Video {
         return String(format: "%.1f", value)
     }
 }
+
+extension Video: Codable {}

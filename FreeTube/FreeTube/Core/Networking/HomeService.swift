@@ -8,7 +8,13 @@ protocol HomeServicing: Sendable {
     func fetchTrending() async throws -> [Video]
 }
 
-/// Wraps YouTubeKit's `HomeScreenResponse` (+Continuation) and `TrendingVideosResponse`.
+/// Wraps `InclusiveHomeResponse` (+Continuation), keeping the entries the renderer scan did not
+/// flag as Shorts.
+///
+/// YouTubeKit's `HomeScreenResponse` only decodes `richItemRenderer > content > videoRenderer` and
+/// `lockupViewModel`, so everything YouTube nests inside a `richSectionRenderer` or
+/// `richShelfRenderer` was dropped. A signed-in feed made mostly of shelves therefore decoded as
+/// empty and fell through to the discovery grid.
 final class HomeService: HomeServicing {
     private let client: YouTubeKitClient
     private let log = AppLog(subsystem: "com.tankxu", category: "HomeService")
@@ -20,22 +26,23 @@ final class HomeService: HomeServicing {
     func fetchHome() async throws -> HomeFeed {
         log.info("Fetching home feed")
         do {
-            let response = try await HomeScreenResponse.sendThrowingRequest(
+            let response = try await InclusiveHomeResponse.sendThrowingRequest(
                 youtubeModel: client.model,
                 data: [:]
             )
-            let videos = response.results.map(Mappers.video(from:))
+            let videos = videos(from: response.page)
+            log.info("Home videos=\(videos.count, privacy: .public)")
             if !videos.isEmpty {
                 let section = HomeFeedSection(id: "home", title: nil, videos: videos)
-                return HomeFeed(sections: [section], continuationToken: response.continuationToken)
+                return HomeFeed(sections: [section], continuationToken: response.page.continuationToken)
             }
             // YouTube returns an empty home feed for anonymous users (no cookies). We don't want
             // the user staring at a blank tab in that case, so fall back to a curated discovery
             // grid: one section per evergreen category, populated via SearchResponse.
-            log.notice("HomeScreenResponse empty — falling back to discovery categories")
+            log.notice("InclusiveHomeResponse empty — falling back to discovery categories")
             return try await fetchDiscoveryFeed()
         } catch {
-            log.error("HomeScreenResponse failed: \(String(describing: error), privacy: .public)")
+            log.error("InclusiveHomeResponse failed: \(String(describing: error), privacy: .public)")
             // Network failure → still try the discovery fallback so the tab isn't useless.
             if let fallback = try? await fetchDiscoveryFeed() {
                 return fallback
@@ -80,16 +87,24 @@ final class HomeService: HomeServicing {
     func fetchMore(continuation: String) async throws -> HomeFeed {
         log.info("Fetching home continuation")
         do {
-            let response = try await HomeScreenResponse.Continuation.sendThrowingRequest(
+            let response = try await InclusiveHomeResponse.Continuation.sendThrowingRequest(
                 youtubeModel: client.model,
                 data: [.continuation: continuation]
             )
-            let videos = response.results.map(Mappers.video(from:))
+            let videos = videos(from: response.page)
+            log.info("Home continuation videos=\(videos.count, privacy: .public)")
             let section = HomeFeedSection(id: "home-cont-\(UUID().uuidString)", title: nil, videos: videos)
-            return HomeFeed(sections: [section], continuationToken: response.continuationToken)
+            return HomeFeed(sections: [section], continuationToken: response.page.continuationToken)
         } catch {
             throw YouTubeServiceError.network(error)
         }
+    }
+
+    /// Shorts are dropped here because they have their own tab.
+    private func videos(from page: RendererScan.Page) -> [Video] {
+        page.videos
+            .filter { !$0.isShort }
+            .map { Mappers.video(from: $0.video, isShort: false) }
     }
 
     func fetchTrending() async throws -> [Video] {

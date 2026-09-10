@@ -15,6 +15,10 @@ enum Mappers {
     // MARK: - Videos
 
     static func video(from yt: YTVideo) -> Video {
+        video(from: yt, isShort: false)
+    }
+
+    static func video(from yt: YTVideo, isShort: Bool) -> Video {
         let duration = yt.timeLengthSeconds.map { TimeInterval($0) }
         // YouTubeKit returns an empty thumbnail array for some channel listings (notably Shorts
         // lockup view models when YouTube changes the JSON path). Falling back to the canonical
@@ -34,7 +38,7 @@ enum Mappers {
             publishedRelative: yt.timePosted,
             descriptionSnippet: nil,
             isLive: yt.timeLength == "live",
-            isShort: false
+            isShort: isShort
         )
     }
 
@@ -205,10 +209,14 @@ enum Mappers {
                 id: "\(video.height ?? 0)x\(video.width ?? 0)-\(video.averageBitrate ?? 0)",
                 url: video.url,
                 mimeType: mime,
+                codec: video.codec,
                 height: video.height,
                 width: video.width,
                 bitrate: video.averageBitrate,
                 audioSampleRate: nil,
+                audioLocaleID: nil,
+                isDefaultAudio: nil,
+                isAutoDubbed: nil,
                 isVideoOnly: true,
                 isAudioOnly: false,
                 containsBothTracks: false
@@ -219,10 +227,14 @@ enum Mappers {
                 id: "audio-\(audio.averageBitrate ?? 0)",
                 url: audio.url,
                 mimeType: mime,
+                codec: audio.codec,
                 height: nil,
                 width: nil,
                 bitrate: audio.averageBitrate,
                 audioSampleRate: audio.audioSampleRate,
+                audioLocaleID: audio.formatLocaleInfos?.localeId,
+                isDefaultAudio: audio.formatLocaleInfos?.isDefaultAudioFormat,
+                isAutoDubbed: audio.formatLocaleInfos?.isAutoDubbed,
                 isVideoOnly: false,
                 isAudioOnly: true,
                 containsBothTracks: false
@@ -232,10 +244,14 @@ enum Mappers {
             id: UUID().uuidString,
             url: yt.url,
             mimeType: mime,
+            codec: yt.codec,
             height: nil,
             width: nil,
             bitrate: yt.averageBitrate,
             audioSampleRate: nil,
+            audioLocaleID: nil,
+            isDefaultAudio: nil,
+            isAutoDubbed: nil,
             isVideoOnly: false,
             isAudioOnly: false,
             containsBothTracks: true

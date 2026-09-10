@@ -17,6 +17,7 @@ import OSLog
 @available(iOS 17.0, *)
 struct VideoMoreActionsMenu: View {
     let video: Video
+    var onHide: (() -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Query private var favorites: [FavoriteVideo]
@@ -70,15 +71,24 @@ struct VideoMoreActionsMenu: View {
         } label: {
             Label("Copy URL", systemImage: "link")
         }
+        Divider()
+        Button {
+            toggleFavorite()
+        } label: {
+            if isFavorite {
+                Label("- Local Favorites", systemImage: "star.fill")
+            } else {
+                Label("+ Local Favorites", systemImage: "star")
+            }
+        }
         if isSignedIn {
-            Divider()
             Button {
-                toggleFavorite()
+                toggleLike()
             } label: {
-                if isFavorite {
-                    Label("Remove from favorites", systemImage: "hand.thumbsup.fill")
+                if isLiked {
+                    Label("Unlike Video", systemImage: "hand.thumbsup.fill")
                 } else {
-                    Label("Add to favorites", systemImage: "hand.thumbsup")
+                    Label("Like Video", systemImage: "hand.thumbsup")
                 }
             }
             Button {
@@ -94,6 +104,16 @@ struct VideoMoreActionsMenu: View {
             } label: {
                 Label("Remove downloaded file", systemImage: "trash")
             }
+        }
+        Divider()
+        Button {
+            let v = video
+            Task {
+                await PersistenceWriter.shared.recordWatchedIfNotPresent(video: v)
+            }
+            onHide?()
+        } label: {
+            Label("Mark as watched", systemImage: "checkmark.circle")
         }
     }
 
@@ -112,9 +132,7 @@ struct VideoMoreActionsMenu: View {
         favorites.contains { $0.videoID == video.id }
     }
 
-    /// Toggles the local favorite + (when signed in) fires the YouTube like/unlike sync.
-    /// Mirrors `FullScreenPlayer.toggleFavorite` so the behaviour is identical wherever the
-    /// menu appears.
+    /// Toggles the local favorite in SwiftData.
     private func toggleFavorite() {
         let wasFavorite = isFavorite
         if wasFavorite {
@@ -130,20 +148,30 @@ struct VideoMoreActionsMenu: View {
             ))
         }
         try? modelContext.save()
+    }
 
-        if isSignedIn {
-            let log = AppLog(subsystem: "com.tankxu", category: "VideoMoreActionsMenu")
-            Task { [videoID = video.id] in
-                do {
-                    let actions: any VideoActionsServicing = VideoActionsService()
-                    if wasFavorite {
-                        try await actions.removeRating(videoID: videoID)
-                    } else {
-                        try await actions.like(videoID: videoID)
-                    }
-                } catch {
-                    log.error("[favorites] YouTube sync failed for \(videoID, privacy: .public): \(String(describing: error), privacy: .public)")
+    private var isLiked: Bool {
+        LikedVideosRegistry.shared.isLiked(videoID: video.id)
+    }
+
+    private func toggleLike() {
+        let wasLiked = isLiked
+        if wasLiked {
+            LikedVideosRegistry.shared.unlike(video.id)
+        } else {
+            LikedVideosRegistry.shared.like(video.id)
+        }
+        let log = AppLog(subsystem: "com.tankxu", category: "VideoMoreActionsMenu")
+        Task { [videoID = video.id] in
+            do {
+                let actions: any VideoActionsServicing = VideoActionsService()
+                if wasLiked {
+                    try await actions.removeRating(videoID: videoID)
+                } else {
+                    try await actions.like(videoID: videoID)
                 }
+            } catch {
+                log.error("[like] YouTube sync failed for \(videoID, privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
     }

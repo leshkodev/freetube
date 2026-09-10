@@ -17,12 +17,14 @@ import PythonKit
 final class YtDlpInfoService: Sendable {
     private let log = AppLog(subsystem: "com.tankxu", category: "YtDlpInfoService")
 
-    func probe(url: String) async throws -> RemoteMedia {
+    nonisolated func probe(url: String) async throws -> RemoteMedia {
+        try Task.checkCancellation()
         log.info("[probe] start url=\(url, privacy: .public)")
         let startedAt = Date()
         do {
             log.info("[probe] calling PythonRunner.runIsolated…")
             let media = try await PythonRunner.shared.runIsolated { [log] () -> RemoteMedia in
+                try Task.checkCancellation()
                 log.info("[probe] inside runIsolated; calling freetube_yt_dlp_extract_info")
                 let info = try await freetube_yt_dlp_extract_info(url: url)
                 log.info("[probe] freetube_yt_dlp_extract_info returned; converting to RemoteMedia")
@@ -165,6 +167,9 @@ final class YtDlpInfoService: Sendable {
         } else {
             protocolKind = .unsupported
         }
+        let userAgent = fmt.checking["http_headers"]?
+            .checking["User-Agent"]
+            .flatMap(String.init)
 
         return RemoteFormat(
             id: id,
@@ -180,7 +185,8 @@ final class YtDlpInfoService: Sendable {
             abr: abrRaw > 0 ? abrRaw : nil,
             filesize: sizeInt > 0 ? sizeInt : nil,
             protocolKind: protocolKind,
-            rawProtocol: protocolStr
+            rawProtocol: protocolStr,
+            userAgent: userAgent
         )
     }
 }

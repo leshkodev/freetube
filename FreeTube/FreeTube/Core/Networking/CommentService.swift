@@ -131,8 +131,13 @@ final class CommentService: CommentServicing {
         }
 
         do {
-            let decoded = try Response.decodeData(data: data)
-            return (decoded, Self.avatarsByChannelID(data))
+            // This service inherits the project's MainActor default. A comments page is large,
+            // and parsing it twice here used to block scrolling and taps just as the rows appeared.
+            // Both decoders are pure, so keep that CPU work off the UI actor.
+            return try await Task.detached(priority: .userInitiated) {
+                let decoded = try Response.decodeData(data: data)
+                return (decoded, Self.avatarsByChannelID(data))
+            }.value
         } catch {
             throw YouTubeServiceError.decoding(error)
         }
@@ -142,7 +147,7 @@ final class CommentService: CommentServicing {
     /// page. Keyed by channel rather than by comment id because the entity key YouTube assigns
     /// a comment payload is not the comment identifier, and one author's avatar is the same on
     /// every comment they left.
-    private static func avatarsByChannelID(_ data: Data) -> [String: URL] {
+    private nonisolated static func avatarsByChannelID(_ data: Data) -> [String: URL] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let updates = root["frameworkUpdates"] as? [String: Any],
               let batch = updates["entityBatchUpdate"] as? [String: Any],

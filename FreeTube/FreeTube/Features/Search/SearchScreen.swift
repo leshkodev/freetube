@@ -84,6 +84,8 @@ struct SearchContent: View {
 
     @ViewBuilder
     private func resultsList(_ results: SearchResult) -> some View {
+        let videos = results.videos.filter { !$0.isShort }
+
         List {
             if !results.channels.isEmpty {
                 Section("Channels") {
@@ -109,13 +111,20 @@ struct SearchContent: View {
                     }
                 }
             }
-            if !results.videos.isEmpty {
+            if !videos.isEmpty {
                 Section("Videos") {
-                    let lookaheadIDs = Set(results.videos.suffix(5).map(\.id))
-                    ForEach(results.videos) { video in
-                        VideoRow(video: video, onTap: {
-                            player.load(video)
-                        }, showsMoreMenu: true)
+                    let lookaheadIDs = Set(videos.suffix(5).map(\.id))
+                    ForEach(videos) { video in
+                        VideoRow(
+                            video: video,
+                            onTap: {
+                                player.load(video)
+                            },
+                            showsMoreMenu: true,
+                            onHide: {
+                                model.removeVideo(videoID: video.id)
+                            }
+                        )
                         .onAppear {
                             guard lookaheadIDs.contains(video.id),
                                   results.continuationToken != nil,
@@ -184,7 +193,11 @@ struct ConditionalSearchable: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            content.searchable(text: $text, prompt: Text(prompt))
+            content.searchable(
+                text: $text,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: Text(prompt)
+            )
         } else {
             content
         }

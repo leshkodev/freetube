@@ -26,6 +26,7 @@ nonisolated final class YouTubeKitClient: @unchecked Sendable {
 
     private init() {
         installTVHTML5Overrides()
+        ReelWatchSequenceResponse.installHeaders(on: model)
     }
 
     /// Replaces the `.videoInfos` request the default `YouTubeKitClient.tvHtmlModel` would otherwise

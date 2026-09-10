@@ -72,6 +72,12 @@ final class QueueManager {
         }
     }
 
+    /// Replaces metadata for the current queue entry without changing its position.
+    func updateCurrent(_ video: Video) {
+        guard items.indices.contains(currentIndex), items[currentIndex].id == video.id else { return }
+        items[currentIndex] = video
+    }
+
     // MARK: - Navigation
 
     /// Peeks at the next `count` videos that would play after the current one, honoring shuffle and

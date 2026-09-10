@@ -24,11 +24,10 @@ struct CommentRow: View {
                     Text(comment.authorName).font(.caption.weight(.semibold))
                     Text(comment.publishedRelative).font(.caption2).foregroundStyle(.secondary)
                 }
-                // Scoped to the body text, not the row, so the like / dislike / reply
-                // buttons keep their own tap handling.
-                Text(comment.bodyText)
-                    .font(.subheadline)
-                    .textSelection(.enabled)
+                // `SelectableText`, not `Text`, so the user can pull a phrase out of the middle
+                // of a comment. Scoped to the body so the like / dislike / reply buttons keep
+                // their own tap handling.
+                SelectableText(text: comment.bodyText)
 
                 HStack(spacing: 16) {
                     Button(action: onLike) {

@@ -81,9 +81,15 @@ actor PythonRunner {
              log ytLog: @escaping @Sendable (String, String) -> Void,
              priority: Priority = .low) async throws {
         log.info("[PythonRunner.run] enqueue priority=\(String(describing: priority), privacy: .public) argv0=\(argv.first ?? "?", privacy: .public)")
+        try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let log = self.log
             let job: Job = {
+                guard !Task.isCancelled else {
+                    log.info("[PythonRunner.run] job cancelled before execution")
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 log.info("[PythonRunner.run] job starting freetube_yt_dlp")
                 do {
                     try await freetube_yt_dlp(argv: argv, progress: progress, log: ytLog)
@@ -120,10 +126,16 @@ actor PythonRunner {
     /// Same execution context as `run(argv:)`: a `Task.detached(priority: .utility)`
     /// inside `pump()`. Don't put SwiftUI / main-actor work in here — only Python.
     func runIsolated<T: Sendable>(_ work: @Sendable @escaping () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
         log.info("[PythonRunner.runIsolated] enqueue (queue high=\(self.highPriority.count, privacy: .public) low=\(self.lowPriority.count, privacy: .public) isRunning=\(self.isRunning, privacy: .public))")
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
             let log = self.log
             let job: Job = {
+                guard !Task.isCancelled else {
+                    log.info("[PythonRunner.runIsolated] job cancelled before execution")
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 log.info("[PythonRunner.runIsolated] job starting work closure")
                 do {
                     let result = try await work()
@@ -336,12 +348,35 @@ final class DownloadManager: TemporaryDownloading {
 
     // MARK: - Public surface
 
-    /// Returns the local file URL for a downloaded video, or nil if it isn't on disk.
-    /// Pure filesystem check — no I/O beyond `fileExists`. Called from SwiftUI bodies, so
-    /// no logging here.
+    /// Returns the local file URL for a confirmed downloaded video, or nil if it isn't on disk.
+    /// Only returns a URL when 100% verified to be a valid, complete downloaded file:
+    /// not in flight, non-empty, and tracked by DownloadsStore or carrying valid duration.
     func localFile(for videoID: String) -> URL? {
+        // Never claim a file is local while it is currently downloading
+        if inflight[videoID] != nil {
+            return nil
+        }
         let url = Self.fileURL(for: videoID)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+
+        // Must be non-empty (> 1024 bytes). Clean up stale 0-byte ghost files from aborted runs.
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+        if size <= 1024 {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+
+        // Must be recognized by DownloadsStore (by videoID or file URL) or have valid playable media header
+        if let meta = DownloadsStore.shared.metadata(at: url), meta.videoID == videoID {
+            return url
+        }
+        if DownloadsStore.shared.entries.contains(where: { $0.metadata?.videoID == videoID || $0.fileURL == url }) {
+            return url
+        }
+        if let duration = DownloadsStore.readDuration(at: url), duration > 0 {
+            return url
+        }
+        return nil
     }
 
     /// Either returns the existing local file URL, or downloads the video via yt-dlp and returns
@@ -836,14 +871,14 @@ final class DownloadManager: TemporaryDownloading {
         // because it is the only shape that carries the video's own resolution: YouTube's
         // progressive ladder stops at itag 18 (360p), so preferring the single-file path would
         // silently cap every download there. Download both, then mux with `ffmpeg -c copy`.
-        let videoFormat = pickBestVideoOnly(formats: formats)
+        let videoFormat = pickBestVideoOnly(formats: formats, quality: quality)
         let audioFormat = pickBestAudioOnly(formats: formats)
         guard let videoFormat, let videoURL = videoFormat.url,
               let audioFormat, let audioURL = audioFormat.url else {
             // **Strategy 2: progressive single-file format.** No mux step, and it already
             // carries both tracks, so it is the right answer when YouTube offers no usable
             // adaptive pair.
-            if let progressive = pickBestProgressive(formats: formats), let url = progressive.url {
+            if let progressive = pickBestProgressive(formats: formats, quality: quality), let url = progressive.url {
                 log.info("yt-dlp[\(video.id, privacy: .public)] fallback: progressive height=\(progressive.height ?? 0, privacy: .public)")
                 try await downloadStream(from: url, to: destination, videoID: video.id, snapshotID: snapshotID, title: video.title)
                 return
@@ -1012,21 +1047,32 @@ final class DownloadManager: TemporaryDownloading {
 
     /// Highest-resolution progressive (single-file, both-tracks) format. nil if YouTube didn't
     /// return any combined stream.
-    private func pickBestProgressive(formats: [VideoFormat]) -> VideoFormat? {
-        formats
-            .filter { $0.containsBothTracks && $0.url != nil }
-            .max { ($0.height ?? 0) < ($1.height ?? 0) }
+    private func pickBestProgressive(formats: [VideoFormat], quality: VideoQuality = .auto) -> VideoFormat? {
+        let valid = formats.filter { $0.containsBothTracks && $0.url != nil }
+        if quality != .auto, let cap = quality.heightCap {
+            let capped = valid.filter { ($0.height ?? 0) <= cap }
+            if let bestCapped = capped.max(by: { ($0.height ?? 0) < ($1.height ?? 0) }) {
+                return bestCapped
+            }
+        }
+        return valid.max { ($0.height ?? 0) < ($1.height ?? 0) }
     }
 
     /// Highest-resolution video-only stream, preferring H.264 in mp4. The codec preference is
     /// the same one the yt-dlp selector encodes as `vcodec^=avc1`: AVFoundation cannot decode
     /// VP9 or AV1, so a higher-resolution webm would download fine, mux fine, and then play as
     /// a black rectangle. mp4 also keeps the mux in `-c copy` territory.
-    private func pickBestVideoOnly(formats: [VideoFormat]) -> VideoFormat? {
+    private func pickBestVideoOnly(formats: [VideoFormat], quality: VideoQuality = .auto) -> VideoFormat? {
         let candidates = formats.filter { $0.isVideoOnly && $0.url != nil }
         let h264 = candidates.filter { $0.mimeType.lowercased().contains("avc1") }
         let mp4s = candidates.filter { $0.mimeType.lowercased().contains("mp4") }
         let pool = h264.isEmpty ? (mp4s.isEmpty ? candidates : mp4s) : h264
+        if quality != .auto, let cap = quality.heightCap {
+            let capped = pool.filter { ($0.height ?? 0) <= cap }
+            if let bestCapped = capped.max(by: { ($0.height ?? 0) < ($1.height ?? 0) }) {
+                return bestCapped
+            }
+        }
         return pool.max { ($0.height ?? 0) < ($1.height ?? 0) }
     }
 
@@ -1344,17 +1390,38 @@ final class DownloadManager: TemporaryDownloading {
         if quality == .audioOnly {
             return "bestaudio[ext=m4a]/bestaudio"
         }
-        let video = [
+
+        var videoClauses: [String] = []
+
+        if quality != .auto, let height = quality.heightCap {
+            // Priority 1: Match capped height/width with H.264 mp4
+            videoClauses.append("bestvideo[height<=?\(height)][vcodec^=avc1][ext=mp4]")
+            videoClauses.append("bestvideo[width<=?\(height)][vcodec^=avc1][ext=mp4]")
+
+            // Priority 2: Any H.264 video matching capped height/width
+            videoClauses.append("bestvideo[height<=?\(height)][vcodec^=avc1]")
+            videoClauses.append("bestvideo[width<=?\(height)][vcodec^=avc1]")
+
+            // Priority 3: Any video stream matching capped height/width
+            videoClauses.append("bestvideo[height<=?\(height)]")
+            videoClauses.append("bestvideo[width<=?\(height)]")
+
+            // Priority 4: Progressive combined streams matching capped height/width
+            videoClauses.append("best[height<=?\(height)][vcodec^=avc1][ext=mp4]")
+            videoClauses.append("best[height<=?\(height)][ext=mp4]")
+            videoClauses.append("best[height<=?\(height)]")
+        }
+
+        // Fallbacks (and default for .auto):
+        videoClauses.append(contentsOf: [
             "bestvideo[vcodec^=avc1][ext=mp4]",
             "bestvideo[vcodec^=avc1]",
-            // Progressive H.264 — already carries audio, but we mux the separate audio track
-            // over it anyway rather than special-casing the shape.
             "best[vcodec^=avc1][ext=mp4]",
-            // Last resort: a non-H.264 stream beats no download at all, and the Downloads
-            // screen will at least have something to play or delete.
             "best[ext=mp4]",
             "best"
-        ].joined(separator: "/")
+        ])
+
+        let video = videoClauses.joined(separator: "/")
         return "\(video),bestaudio[ext=m4a]/bestaudio"
     }
 

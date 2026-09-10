@@ -10,7 +10,7 @@ struct CommentsSection: View {
     @State private var isExpanded = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: 8) {
             header
 
             if isExpanded {
@@ -18,7 +18,8 @@ struct CommentsSection: View {
                     LoadingView()
                         .padding(.vertical, 12)
                 } else {
-                    ForEach(Array(model.comments.enumerated()), id: \.element.id) { index, comment in
+                    let loadMoreIDs = Set(model.comments.suffix(5).map(\.id))
+                    ForEach(model.comments) { comment in
                         CommentRow(
                             comment: comment,
                             onLike: { Task { await model.toggleLike(comment) } },
@@ -34,7 +35,7 @@ struct CommentsSection: View {
                         }
                         // Infinite scroll: trigger pagination when the user is within 5 rows of the
                         // bottom, so the next page is ready before they hit it.
-                        if index == max(0, model.comments.count - 5) {
+                        if loadMoreIDs.contains(comment.id) {
                             Color.clear.frame(height: 1)
                                 .onAppear {
                                     if model.continuationToken != nil && !model.isLoading {
@@ -54,7 +55,7 @@ struct CommentsSection: View {
         // queue advances, so a plain `.task` would only ever fire for the first video watched.
         .task(id: videoID) {
             model.prepare(for: videoID)
-            if isExpanded && model.comments.isEmpty && !model.isLoading {
+            if isExpanded {
                 await model.load()
             }
         }

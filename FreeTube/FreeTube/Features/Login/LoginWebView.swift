@@ -11,18 +11,19 @@ struct LoginWebView: UIViewRepresentable {
     func makeCoordinator() -> Delegate { Delegate(parent: self) }
 
     func makeUIView(context: Context) -> WKWebView {
+        // Reuse existing web view instance if one is already active in coordinator so
+        // switching out of the app (e.g. to Gmail for 2FA) never resets page progress.
+        if let existing = coordinator.currentWebView {
+            return existing
+        }
+
         let configuration = WKWebViewConfiguration()
-        // **Ephemeral data store on purpose.** Reusing the shared `.default()` store made every
-        // sign-in attempt instantly "succeed" by capturing stale cookies left over in WKWebView
-        // from a previous (often half-completed) session — those cookies passed the name-set
-        // check in `CookieStore.makeHeader` but were no longer valid, so YouTubeKit's
-        // `AccountInfosResponse` came back `isDisconnected=true`. A nonPersistent store starts
-        // cookie-empty, which forces Google to show the actual sign-in form and guarantees
-        // every captured cookie comes from THIS session.
-        configuration.websiteDataStore = .nonPersistent()
+        // Use default persistent data store so 2FA sessions survive app backgrounding (e.g., Gmail tap Yes / 2FA code)
+        configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        coordinator.currentWebView = webView
         webView.load(URLRequest(url: LoginCoordinator.startURL))
         return webView
     }
@@ -34,6 +35,12 @@ struct LoginWebView: UIViewRepresentable {
     final class Delegate: NSObject, WKNavigationDelegate {
         let parent: LoginWebView
         init(parent: LoginWebView) { self.parent = parent }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            LoginWebView.log.notice("[webview] WebContent process terminated by system")
+            // DO NOT reload here! Reloading on Google challenge/2FA URLs destroys the one-time
+            // challenge token and bounces the user back to the initial email input screen.
+        }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             LoginWebView.log.debug("[webview] didStart: \(webView.url?.absoluteString ?? "?", privacy: .public)")

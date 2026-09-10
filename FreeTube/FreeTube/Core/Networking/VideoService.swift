@@ -114,8 +114,11 @@ final class VideoService: VideoServicing {
                 channelThumbnailURL: Mappers.bestThumbnailURL(response.channel?.thumbnails ?? []),
                 thumbnailURL: nil,
                 duration: nil,
-                viewCount: nil,
+                viewCount: Mappers.parseAbbreviatedCount(
+                    response.viewsCount.fullViewsCount ?? response.viewsCount.shortViewsCount
+                ),
                 publishedAt: nil,
+                publishedRelative: response.timePosted.relativePostedDate ?? response.timePosted.postedDate,
                 descriptionSnippet: descriptionText,
                 isLive: false,
                 isShort: false

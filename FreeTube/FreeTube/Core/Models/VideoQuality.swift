@@ -14,6 +14,11 @@ enum VideoQuality: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// `auto` means "let the ladder re-pick as bandwidth moves", which a single encode cannot do.
+    /// Reading it as "take the tallest" chose a 243 MB 1080p encode for a 16-minute video and left
+    /// the surface black for 33 seconds before the first frame.
+    static let defaultFixedEncodeHeight = 720
+
     var heightCap: Int? {
         switch self {
         case .auto: return 1080
@@ -27,5 +32,22 @@ enum VideoQuality: String, CaseIterable, Identifiable, Sendable {
         case .p2160: return 2160
         case .audioOnly: return 0
         }
+    }
+
+    var fixedEncodeHeightCap: Int {
+        guard self != .auto, let heightCap else { return Self.defaultFixedEncodeHeight }
+        return heightCap
+    }
+
+    /// Maps a pixel height to the closest matching VideoQuality enum.
+    static func from(height: Int) -> VideoQuality {
+        if height >= 2000 { return .p2160 }
+        if height >= 1350 { return .p1440 }
+        if height >= 950 { return .p1080 }
+        if height >= 650 { return .p720 }
+        if height >= 450 { return .p480 }
+        if height >= 320 { return .p360 }
+        if height >= 200 { return .p240 }
+        return .p144
     }
 }

@@ -10,9 +10,11 @@ import SwiftUI
 ///
 /// 1. **Settings (⌘,)** — `CommandGroup(replacing: .appSettings)` is the standard slot;
 ///    we post a notification that `RootView` reads to switch its `TabView` selection to
-///    the Settings tab. (No separate Settings scene — Settings is one of the five tabs.)
-/// 2. **Navigate menu (⌘1 / ⌘F / ⌘2 / ⌘3)** — quick-jump to tab bar entries. ⌘F is the
-///    standard "find" shortcut everywhere on Mac, so it maps to Search.
+///    the Settings tab. (No separate Settings scene — Settings is one of the five tabs, and
+///    it now leads with the account and library rows that used to be their own tab.)
+/// 2. **Navigate menu (⌘1–⌘4, plus ⌘F)** — quick-jump to tab bar entries: Videos, Shorts,
+///    Link, Downloads. ⌘F is the standard "find" shortcut everywhere on Mac, so it maps to
+///    the Videos tab, which owns the search field.
 /// 3. **Playback menu (Space, ⌘←/→, ⌘↑/↓)** — transport controls mirroring what
 ///    `RemoteCommandCenter` wires for the lock screen on iOS.
 ///
@@ -43,12 +45,12 @@ struct MacCommands: Commands {
         // from the former dedicated Search tab), so ⌘F also lands on Home — the host's
         // `.searchable` field is in the navigation bar and focus-able on macOS.
         CommandMenu("Navigate") {
-            Button("Search") { postTab(.search) }
+            Button("Videos") { postTab(.search) }
                 .keyboardShortcut("1", modifiers: .command)
+            Button("Shorts") { postTab(.shorts) }
+                .keyboardShortcut("2", modifiers: .command)
             Button("Find…") { postTab(.search) }
                 .keyboardShortcut("f", modifiers: .command)
-            Button("Library") { postTab(.library) }
-                .keyboardShortcut("2", modifiers: .command)
             Button("Link") { postTab(.link) }
                 .keyboardShortcut("3", modifiers: .command)
             Button("Downloads") { postTab(.downloads) }

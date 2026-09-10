@@ -11,6 +11,7 @@ struct VideoRow: View {
     let video: Video
     var onTap: () -> Void = {}
     var showsMoreMenu: Bool = false
+    var onHide: (() -> Void)? = nil
     /// Extra caption line under the stats, for context the `Video` itself can't carry — the
     /// local history list uses it for when the video was watched.
     var footnote: String? = nil
@@ -32,7 +33,7 @@ struct VideoRow: View {
             .accessibilityElement(children: .combine)
 
             if showsMoreMenu {
-                VideoMoreActionsMenu(video: video)
+                VideoMoreActionsMenu(video: video, onHide: onHide)
             }
         }
     }

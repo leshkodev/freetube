@@ -7,11 +7,11 @@ import UIKit
 /// Top-level tabbed shell. CLAUDE.md §8: mini-player sits above the tab bar and persists across tabs.
 ///
 /// Tab layout (5):
-/// - Search (search field, recent searches, and the home video feed in one screen)
-/// - Library (subsumes the former Account + Subscriptions tabs; includes Favorites/Recents/Playlists/Login)
+/// - Videos (search field, recent searches, and the home video feed in one screen)
+/// - Shorts (vertical 9:16 grid of recommended shorts, with its own search scoped to shorts)
 /// - Link (yt-dlp-powered universal downloader; pastes any link from ~2,000 supported sites)
 /// - Downloads (saved videos + live transfer queue with progress)
-/// - Settings (preferences, quality, reset-session)
+/// - Settings (account + library rows on top, then preferences, quality, reset-session)
 @available(iOS 17.0, *)
 struct RootView: View {
     @Environment(PlayerStateManager.self) private var player
@@ -24,8 +24,10 @@ struct RootView: View {
     /// of a placeholder icon. Loaded via Kingfisher's cache when `currentVideo` changes.
     @State private var thumbnail: UIImage?
 
+    @Environment(\.locale) private var locale
+
     enum Tab: Hashable {
-        case search, library, link, downloads, settings
+        case search, shorts, link, downloads, settings
     }
 
     private var activeDownloadsCount: Int {
@@ -42,12 +44,12 @@ struct RootView: View {
 
         TabView(selection: $selectedTab) {
             HomeScreen()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tabItem { Label("Videos", systemImage: "magnifyingglass") }
                 .tag(Tab.search)
 
-            LibraryScreen()
-                .tabItem { Label("Library", systemImage: "play.square.stack") }
-                .tag(Tab.library)
+            ShortsScreen()
+                .tabItem { Label("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill") }
+                .tag(Tab.shorts)
 
             FetchScreen()
                 .tabItem { Label("Link", systemImage: "link") }
@@ -68,13 +70,8 @@ struct RootView: View {
             isBarPresented: $player.miniPlayerVisible,
             isPopupOpen: $player.fullScreenPresented
         ) {
-            // The popup's content closure is called once and its result is hosted; SwiftUI does NOT
-            // re-evaluate the closure on every parent body re-render. So any modifier that takes a
-            // captured value (like `.popupProgress(value)`) freezes at the closure-creation time.
-            // To get live progress updates we wrap the modifiers in `PopupContentWrapper`, which is
-            // itself a `View` observing the player — when `player.elapsed` changes, the wrapper's
-            // body re-renders and `.popupProgress(...)` re-applies with the new value.
-            PopupContentWrapper(thumbnail: thumbnail)
+            FullScreenPlayer()
+                .environment(\.locale, locale)
         }
         // `.drag` enables LNPopupUI's pull-down-from-content gesture for collapsing the
         // expanded player. Previously we had `.snap` here PLUS a hand-rolled `DragGesture` in
@@ -84,10 +81,11 @@ struct RootView: View {
         // works the same.
         .popupInteractionStyle(UIViewController.PopupInteractionStyle.drag)
         .popupCloseButtonStyle(LNPopupCloseButton.Style.none)
-        .popupBarStyle(LNPopupBar.Style.prominent)
-        // Explicitly enable the thin progress line at the bottom of the popup bar so playback
-        // and download progress are always visible without expanding the player.
-        .popupBarProgressViewStyle(.bottom)
+        .popupBarCustomView {
+            MiniPlayerBar(thumbnail: thumbnail)
+                .environment(\.locale, locale)
+        }
+
         .task {
             await SessionManager.shared.bootstrap()
         }
@@ -167,168 +165,5 @@ struct RootView: View {
         }
     }
 
-    /// Mini-player leading image. While downloading we show a fixed glyph (the user can't see a
-    /// video they don't have yet); once playback is ready we swap in the real video thumbnail; if
-    /// the thumbnail isn't loaded yet (or the video lacks one), fall back to the play-rectangle.
-    private var popupImage: Image {
-        switch player.loadState {
-        case .resolving, .downloading:
-            return Image(systemName: popupImageName)
-        default:
-            if let thumbnail {
-                return Image(uiImage: thumbnail)
-            }
-            return Image(systemName: "play.rectangle.fill")
-        }
-    }
-
-    private var progressValue: Float {
-        PopupContentWrapper.progress(for: player)
-    }
-
-    private var popupSubtitle: String {
-        switch player.loadState {
-        case .resolving:
-            return "Preparing…"
-        case .downloading(let progress, let phase):
-            guard let progress else { return "Processing…" }
-            let percent = Int(progress * 100)
-            if let phase, phase == "video" || phase == "audio" {
-                return "Downloading \(phase) \(percent)%"
-            }
-            return "Downloading \(percent)%"
-        case .failed(let msg):
-            return msg
-        case .idle, .readyToPlay:
-            return player.currentVideo?.channelName ?? ""
-        }
-    }
-
-    /// Swap the mini-player's leading icon to an arrow.down.circle while we're downloading so it's
-    /// obvious the bar isn't ready to play yet.
-    private var popupImageName: String {
-        switch player.loadState {
-        case .resolving, .downloading: return "arrow.down.circle.fill"
-        default: return "play.rectangle.fill"
-        }
-    }
 }
 
-/// Hosts the popup's `FullScreenPlayer` and all of its `popup*(...)` metadata modifiers.
-///
-/// **Why this exists:** `RootView.popup { ... }` calls its content closure once at popup-presentation
-/// time, so any captured value (like `progressValue`) freezes there. Wrapping the content in a real
-/// `View` makes SwiftUI's observation system re-render the body when the player's state changes.
-///
-/// **Why state-driven progress and not direct read:** even with @Environment observation, in
-/// practice the `.popupProgress(_:)` preference key didn't always re-apply on every body re-render
-/// (suspected: LNPopupUI's preference reducer coalesces same-valued updates, and SwiftUI may skip
-/// modifier re-application when the captured Float equals the previous one byte-for-byte). Driving
-/// it through explicit `@State` mirrors and `.onChange` handlers forces the modifier to see a fresh
-/// captured value every time the player ticks.
-/// Made non-private so `MacRootView` can reuse the same popup chrome when running on
-/// Mac via "Designed for iPad" — same look as the iOS mini-bar, same drag-to-expand
-/// behavior, no duplicated styling.
-@available(iOS 17.0, *)
-struct PopupContentWrapper: View {
-    @Environment(PlayerStateManager.self) private var player
-    let thumbnail: UIImage?
-
-    /// Mirrored progress state so `.popupProgress(_:)` always receives a fresh-captured value.
-    @State private var progress: Float = 0
-    @State private var subtitleText: String = ""
-
-    private static let log = AppLog(subsystem: "com.tankxu", category: "PopupProgress")
-
-    var body: some View {
-        FullScreenPlayer()
-            .popupTitle(player.currentVideo?.title ?? "", subtitle: subtitleText)
-            .popupImage(image)
-            .popupProgress(progress)
-            .popupBarButtons {
-                ToolbarItemGroup(placement: .popupBar) {
-                    Button {
-                        player.togglePlayPause()
-                    } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .foregroundStyle(Color.primary)
-                    }
-                    Button {
-                        player.playNext()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .foregroundStyle(Color.primary)
-                    }
-                }
-            }
-            // Pump the mirrored state whenever any input changes. iOS 17's @Observable observation
-            // makes these `onChange` fire reliably even though SwiftUI's modifier diffing wouldn't.
-            .onChange(of: player.elapsed, initial: true) { old, new in
-                // Self.log.debug("onChange.elapsed old=\(old, privacy: .public) new=\(new, privacy: .public)")
-                refreshProgress(trigger: "elapsed")
-            }
-            .onChange(of: player.duration) { old, new in
-                // Self.log.debug("onChange.duration old=\(old, privacy: .public) new=\(new, privacy: .public)")
-                refreshProgress(trigger: "duration")
-            }
-            .onChange(of: player.loadState, initial: true) { old, new in
-                // Self.log.info("onChange.loadState old=\(String(describing: old), privacy: .public) new=\(String(describing: new), privacy: .public)")
-                refreshProgress(trigger: "loadState")
-                subtitleText = computedSubtitle
-            }
-            .onChange(of: player.currentVideo?.id, initial: true) { old, new in
-                // Self.log.info("onChange.video old=\(old ?? "nil", privacy: .public) new=\(new ?? "nil", privacy: .public)")
-                subtitleText = computedSubtitle
-            }
-    }
-
-    private func refreshProgress(trigger: String) {
-        let next = Self.progress(for: player)
-        let changed = abs(next - progress) > 0.001
-        // Self.log.debug("refreshProgress[\(trigger, privacy: .public)] prev=\(self.progress, privacy: .public) next=\(next, privacy: .public) changed=\(changed, privacy: .public)")
-        if changed {
-            progress = next
-        }
-    }
-
-    /// Static helper for the few external callers that still want a snapshot.
-    static func progress(for player: PlayerStateManager) -> Float {
-        if case .downloading(let progress, _) = player.loadState {
-            return Float(progress ?? 0)
-        }
-        guard player.duration > 0 else { return 0 }
-        return Float(min(1, max(0, player.elapsed / player.duration)))
-    }
-
-    private var computedSubtitle: String { subtitle }
-
-    private var subtitle: String {
-        switch player.loadState {
-        case .resolving:
-            return "Preparing…"
-        case .downloading(let progress, let phase):
-            guard let progress else { return "Processing…" }
-            let percent = Int(progress * 100)
-            if let phase, phase == "video" || phase == "audio" {
-                return "Downloading \(phase) \(percent)%"
-            }
-            return "Downloading \(percent)%"
-        case .failed(let msg):
-            return msg
-        case .idle, .readyToPlay:
-            return player.currentVideo?.channelName ?? ""
-        }
-    }
-
-    private var image: Image {
-        switch player.loadState {
-        case .resolving, .downloading:
-            return Image(systemName: "arrow.down.circle.fill")
-        default:
-            if let thumbnail {
-                return Image(uiImage: thumbnail)
-            }
-            return Image(systemName: "play.rectangle.fill")
-        }
-    }
-}

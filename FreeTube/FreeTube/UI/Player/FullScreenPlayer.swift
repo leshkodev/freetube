@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import AVFoundation
 import UIKit
 import OSLog
 import Kingfisher
@@ -14,9 +15,14 @@ struct FullScreenPlayer: View {
     /// Reactive list of all favorited videos so menu rendering doesn't have to fetch Core Data on
     /// every redraw (which was the bug DownloadsScreen had: per-row SQL on the main queue).
     @Query private var favorites: [FavoriteVideo]
+    /// Read-only here: the cellular shortcut in the More menu names the rung the user chose in
+    /// Settings rather than a constant of its own.
+    private let preferences = UserPreferences()
+    @AppStorage("showTopProgressBar") private var showTopProgressBar: Bool = true
+    @AppStorage("showPlayerCloseButton") private var showPlayerCloseButton: Bool = true
 
     /// What's shown in the lower panel. Comments are the primary video-page content; the user can
-    /// switch to the upcoming queue via the toggle on the right of the transport row.
+    /// switch to the upcoming queue via the transport row.
     @State private var panel: Panel = .comments
     /// Async-loaded description / details for the currently-playing video. Fetched on demand when
     /// the user taps "More" under the channel row.
@@ -47,6 +53,8 @@ struct FullScreenPlayer: View {
     /// Surfaces an explicit-download failure from the recovery actions menu. Stream failures stay
     /// in `player.loadState`; this is only for the separate persistent download the user requested.
     @State private var downloadErrorMessage: String?
+    @State private var subscriptionRegistry = SubscriptionRegistry.shared
+    @State private var subscribingChannelIDs: Set<String> = []
 
     /// Hashable wrapper so `.navigationDestination(for:)` can match the channel id and push
     /// `ChannelScreen` onto `channelPath`.
@@ -70,18 +78,59 @@ struct FullScreenPlayer: View {
         // `GeometryReader` and sizing the ZStack to `proxy.size.width × width*9/16`
         // explicitly removes the clamp — full-width on every idiom.
         GeometryReader { proxy in
+            // 16:9 of the available width (doubled for vertical Shorts), but never taller than the window can actually show.
+            // In a landscape window `width * 9 / 16` comes out taller than the window itself
+            // (874 wide gives a 491pt surface in a 402pt-tall window), the VStack overflows, and
+            // the inline surface ends up partly off-screen — which left `AVPlayerViewController`
+            // animating its full-screen exit back into a frame the user cannot see, so tapping
+            // the close button looked like it did nothing. The reserve is the transport row plus
+            // the title line underneath it.
+            let isShort = player.currentVideo?.isShort == true
+            let baseHeight = (proxy.size.width * 9 / 16) * (isShort ? 2 : 1)
+            let surfaceHeight = min(baseHeight, max(120, proxy.size.height - 140))
             VStack(spacing: 0) {
-                // Pinning the ZStack to width × width*9/16 keeps the surface a stable height
-                // across .resolving → .downloading → .readyToPlay (the underlying
+                if showTopProgressBar {
+                    TopProgressBar()
+                        .frame(width: proxy.size.width, height: 2)
+                }
+
+                // Pinning the ZStack keeps the surface a stable height across
+                // .resolving → .downloading → .readyToPlay (the underlying
                 // AVPlayerViewController has zero intrinsic size while loading; the explicit
                 // frame here is what stops the layout from jumping when the user taps a queue
                 // item).
                 ZStack {
                     Color.black
-                    PlayerSurface(player: player.player)
+
+                    // Immediately render the video's thumbnail as placeholder while loading
+                    if let thumbnailURL = player.currentVideo?.thumbnailURL, player.loadState != .readyToPlay {
+                        KFImage(thumbnailURL)
+                            .placeholder {
+                                Color.black
+                            }
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: proxy.size.width, height: surfaceHeight)
+                            .clipped()
+                    }
+
+                    // AVPlayerViewController has a noticeable one-time initialization cost, so it
+                    // stays out of the first tap transaction.
+                    if player.player.currentItem != nil {
+                        PlayerSurface(
+                            player: player.player,
+                            autoRotatesFullScreen: preferences.autoRotateFullScreen,
+                            showTopProgressBar: showTopProgressBar,
+                            isShort: isShort,
+                            state: player,
+                            onNext: { player.playNext() },
+                            onPrevious: { player.playPrevious() }
+                        )
+                    }
                     DownloadProgressOverlay(state: player.loadState)
                 }
-                .frame(width: proxy.size.width, height: proxy.size.width * 9 / 16)
+                .frame(width: proxy.size.width, height: surfaceHeight)
+                .clipped()
             // Pull-down-to-dismiss starting from the video surface.
             //
             // `AVPlayerViewController`'s internal `UIPanGestureRecognizer`s (scrubber, system
@@ -201,12 +250,14 @@ struct FullScreenPlayer: View {
         // pushes the panel's ScrollView content up so nothing gets stuck behind the button,
         // and the inset respects the bottom home-indicator / window safe area automatically.
         .safeAreaInset(edge: .bottom) {
-            HStack {
-                Spacer()
-                closeFullScreenButton
-                Spacer()
+            if showPlayerCloseButton {
+                HStack {
+                    Spacer()
+                    closeFullScreenButton
+                    Spacer()
+                }
+                .padding(.bottom, 8)
             }
-            .padding(.bottom, 8)
         }
         }
     }
@@ -308,7 +359,9 @@ struct FullScreenPlayer: View {
                 // — same propagation gap the playback-queue panel hit. Mirroring the inset
                 // here lifts the List's content above the Close button.
                 .safeAreaInset(edge: .bottom) {
-                    Color.clear.frame(height: Self.closeButtonReserveHeight)
+                    if showPlayerCloseButton {
+                        Color.clear.frame(height: Self.closeButtonReserveHeight)
+                    }
                 }
 
             Button {
@@ -338,26 +391,36 @@ struct FullScreenPlayer: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(video.title)
                 .font(.title3.weight(.semibold))
-            // Tapping anywhere on the channel row pushes the channel detail screen onto the
-            // popup's internal NavigationStack — banner, subscribe button, latest videos,
-            // shorts, playlists. Pushing (rather than presenting) keeps the video surface and
-            // transport controls visible at the top; only the panel area below is replaced.
-            if !video.channelID.isEmpty {
-                Button {
-                    pushedChannel = ChannelPresentation(id: video.channelID)
-                } label: {
-                    channelRow(video)
-                }
-                .buttonStyle(.plain)
-            } else {
-                channelRow(video)
-            }
+            channelRow(video)
         }
         .padding(.horizontal)
     }
 
     @ViewBuilder
     private func channelRow(_ video: Video) -> some View {
+        HStack(spacing: 12) {
+            if !video.channelID.isEmpty {
+                Button {
+                    pushedChannel = ChannelPresentation(id: video.channelID)
+                } label: {
+                    channelInfo(video)
+                }
+                .buttonStyle(.plain)
+            } else {
+                channelInfo(video)
+            }
+
+            Spacer()
+
+            if shouldShowSubscribeButton(for: video) {
+                subscribeButton(for: video)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: subscriptionRegistry.contains(video.channelID))
+    }
+
+    @ViewBuilder
+    private func channelInfo(_ video: Video) -> some View {
         HStack(spacing: 12) {
             KFImage(video.channelThumbnailURL)
                 .thumbnail(size: CGSize(width: 32, height: 32)) {
@@ -368,8 +431,67 @@ struct FullScreenPlayer: View {
                 .frame(width: 32, height: 32)
                 .clipShape(Circle())
 
-            Text(video.channelName).font(.subheadline)
-            Spacer()
+            Text(video.channelName)
+                .font(.subheadline)
+                .lineLimit(1)
+            if let published = video.publishedRelative, !published.isEmpty {
+                Text(published)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if let published = video.publishedAt {
+                Text(published, style: .relative)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func shouldShowSubscribeButton(for video: Video) -> Bool {
+        guard isSignedIn, !video.channelID.isEmpty else { return false }
+        return !subscriptionRegistry.contains(video.channelID)
+    }
+
+    @ViewBuilder
+    private func subscribeButton(for video: Video) -> some View {
+        Button {
+            Task {
+                await subscribe(to: video.channelID)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if subscribingChannelIDs.contains(video.channelID) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                } else {
+                    Text("Subscribe")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.red, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(subscribingChannelIDs.contains(video.channelID))
+        .fixedSize()
+        .layoutPriority(1)
+        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+    }
+
+    private func subscribe(to channelID: String) async {
+        guard !channelID.isEmpty else { return }
+        subscribingChannelIDs.insert(channelID)
+        defer { subscribingChannelIDs.remove(channelID) }
+        do {
+            try await SubscriptionService().subscribe(channelID: channelID)
+        } catch {
+            let log = AppLog(subsystem: "com.tankxu", category: "FullScreenPlayer")
+            log.error("[FullScreenPlayer] failed to subscribe to \(channelID, privacy: .public): \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -417,10 +539,9 @@ struct FullScreenPlayer: View {
     @ViewBuilder
     private func expandedDetailsBody(video: Video) -> some View {
         // Full description text (from the loaded details, falling back to the search-result snippet).
+        // Uses SelectableText so users can select ranges of text and copy them, matching comment rows.
         if let text = details?.descriptionText ?? video.descriptionSnippet, !text.isEmpty {
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
+            SelectableText(text: text)
         } else if isLoadingDetails {
             HStack {
                 ProgressView().controlSize(.small)
@@ -522,48 +643,14 @@ struct FullScreenPlayer: View {
 
     @ViewBuilder
     private var transportRow: some View {
-        // Flexible `Spacer()`s on both outer ends AND between every adjacent pair so every gap
-        // — edge-to-button and button-to-button — sizes itself to the same width. Keeps the
-        // optical rhythm even across device widths instead of the previous mixed model (fixed
-        // 24pt between the 5 center buttons + flexible to the side buttons).
+        // Keep the first and last controls at the row edges, then divide the remaining width
+        // evenly between adjacent controls. This uses the full row and leaves a clear gap between
+        // every tap target.
         HStack(spacing: 0) {
-            Spacer(minLength: 0)
-
-            moreActionsMenu
-
-            Spacer(minLength: 0)
-
             Button { player.playPrevious() } label: {
                 Image(systemName: "backward.fill").font(.title3)
             }
             .disabled(!hasPrevious)
-
-            Spacer(minLength: 0)
-
-            Button { player.seekRelative(by: -15) } label: {
-                Image(systemName: "gobackward.15").font(.title3)
-            }
-
-            Spacer(minLength: 0)
-
-            // Speed, not play/pause. Play/pause stays reachable on the video surface's own
-            // AVPlayerViewController controls and on the mini-player bar, so the most valuable
-            // slot in the row goes to the control that has nowhere else to live.
-            Button { player.cyclePlaybackRate() } label: {
-                Text(verbatim: player.playbackRateLabel)
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .frame(width: 48, height: 48)
-                    .background(.regularMaterial, in: Circle())
-            }
-            .accessibilityLabel("Playback speed")
-            .accessibilityValue(Text(verbatim: player.playbackRateLabel))
-
-            Spacer(minLength: 0)
-
-            Button { player.seekRelative(by: 15) } label: {
-                Image(systemName: "goforward.15").font(.title3)
-            }
 
             Spacer(minLength: 0)
 
@@ -577,9 +664,110 @@ struct FullScreenPlayer: View {
             queueToggleButton
 
             Spacer(minLength: 0)
+
+            Button { player.seekRelative(by: -15) } label: {
+                Image(systemName: "gobackward.15").font(.title3)
+            }
+
+            Spacer(minLength: 0)
+
+            Button { player.seekRelative(by: 15) } label: {
+                Image(systemName: "goforward.15").font(.title3)
+            }
+
+            Spacer(minLength: 0)
+
+            Button { player.cyclePlaybackRate() } label: {
+                Text(verbatim: player.playbackRateLabel)
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .frame(minWidth: 32, minHeight: 44)
+            }
+            .accessibilityLabel("Playback speed")
+            .accessibilityValue(Text(verbatim: player.playbackRateLabel))
+
+            Spacer(minLength: 0)
+
+            moreActionsMenu
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
+    }
+
+    /// Per-video resolution, or an inert row when the video plays off disk.
+    ///
+    /// The locked case is a separate row rather than a disabled `Menu`, because `.disabled` on a
+    /// `Menu` only dims its label: the submenu still opens, and every rung in it does nothing,
+    /// which reads as broken rather than unavailable.
+    @ViewBuilder
+    private var resolutionMenu: some View {
+        if player.canChangeQuality {
+            resolutionPicker
+        } else {
+            Button {} label: {
+                Label {
+                    Text("Resolution")
+                } icon: {
+                    Image(systemName: "rectangle.on.rectangle")
+                }
+                Text(player.actualVideoHeight.map { "Downloaded (\($0)p)" } ?? "Downloaded quality")
+            }
+            .disabled(true)
+        }
+    }
+
+    /// "Follow settings" resolves to the Wi-Fi or cellular preference for the connection in use,
+    /// so the checkmark shows what is actually in effect rather than the literal override value.
+    @ViewBuilder
+    private var resolutionPicker: some View {
+        Menu {
+            Button {
+                player.setVideoQuality(nil)
+            } label: {
+                Label {
+                    Text("Follow settings")
+                } icon: {
+                    if player.videoQualityOverride == nil { Image(systemName: "checkmark") }
+                }
+            }
+            Divider()
+            ForEach(VideoQuality.allCases.filter { $0 != .audioOnly }) { quality in
+                Button {
+                    player.setVideoQuality(quality)
+                } label: {
+                    Label {
+                        Text(quality.rawValue)
+                    } icon: {
+                        if player.videoQualityOverride == quality { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            Label {
+                Text("Resolution")
+            } icon: {
+                Image(systemName: "rectangle.on.rectangle")
+            }
+            Text(verbatim: player.resolutionMenuSubtitle)
+        }
+    }
+
+    /// One-tap shortcut to the resolution the user picked for cellular in Settings, so capping a
+    /// video on the move takes one tap instead of a walk into the submenu. Hidden when the value
+    /// is already what a pick would produce, and when the source cannot change resolution.
+    @ViewBuilder
+    private var cellularResolutionShortcut: some View {
+        let cellular = preferences.preferredQualityCellular
+        if player.canChangeQuality, player.videoQualityOverride != cellular {
+            Button {
+                player.setVideoQuality(cellular)
+            } label: {
+                Label(
+                    "Cellular (\(cellular.rawValue))",
+                    systemImage: "antenna.radiowaves.left.and.right"
+                )
+            }
+        }
     }
 
     private var hasPrevious: Bool {
@@ -597,6 +785,13 @@ struct FullScreenPlayer: View {
     @ViewBuilder
     private var moreActionsMenu: some View {
         Menu {
+            // Resolution lives here rather than in the video surface's own bottom-right menu.
+            // That menu is AVPlayerViewController's, and AVKit exposes no way to add to it on
+            // iOS: both `transportBarCustomMenuItems` and `contextualActions` are declared
+            // API_UNAVAILABLE(ios). Its Playback Speed and Audio entries are built in.
+            resolutionMenu
+            cellularResolutionShortcut
+
             if let video = player.currentVideo {
                 let localFile = DownloadManager.shared.localFile(for: video.id)
                 if playbackFailed {
@@ -613,9 +808,12 @@ struct FullScreenPlayer: View {
                         Label("Download video", systemImage: "arrow.down.circle")
                     }
                 }
-                if playbackFailed || localFile == nil {
-                    Divider()
+                Button {
+                    player.refreshPlayback()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
                 }
+                Divider()
                 Button {
                     if let url = watchURL(video) {
                         UIApplication.shared.open(url)
@@ -647,18 +845,28 @@ struct FullScreenPlayer: View {
                 } label: {
                     Label("Copy URL at current time", systemImage: "clock")
                 }
-                // Favorites + add-to-playlist are auth-gated. When signed out, both actions
+                Divider()
+                // Favorites are stored in local SwiftData, available for all videos regardless of login status.
+                Button {
+                    toggleFavorite(video)
+                } label: {
+                    if isFavorite(video) {
+                        Label("- Local Favorites", systemImage: "star.fill")
+                    } else {
+                        Label("+ Local Favorites", systemImage: "star")
+                    }
+                }
+                // YouTube Like + add-to-playlist are auth-gated. When signed out, both actions
                 // are hidden — the YouTube endpoints they call would just throw
                 // `.notAuthenticated` and the user would see a useless error toast.
                 if isSignedIn {
-                    Divider()
                     Button {
-                        toggleFavorite(video)
+                        toggleLike(video)
                     } label: {
-                        if isFavorite(video) {
-                            Label("Remove from favorites", systemImage: "hand.thumbsup.fill")
+                        if isLiked(video) {
+                            Label("Unlike Video", systemImage: "hand.thumbsup.fill")
                         } else {
-                            Label("Add to favorites", systemImage: "hand.thumbsup")
+                            Label("Like Video", systemImage: "hand.thumbsup")
                         }
                     }
                     Button {
@@ -701,7 +909,7 @@ struct FullScreenPlayer: View {
     /// DownloadManager publishes queue/progress state to the Downloads tab; this view only needs
     /// to surface a terminal error if the explicit request cannot be completed.
     private func download(_ video: Video) {
-        let quality = UserPreferences().preferredQuality
+        let quality = player.currentPlaybackQuality
         Task {
             do {
                 _ = try await DownloadManager.shared.ensureDownloaded(
@@ -723,10 +931,7 @@ struct FullScreenPlayer: View {
         favorites.contains(where: { $0.videoID == video.id })
     }
 
-    /// Toggles the video in the local SwiftData favorites table AND, when signed in, syncs the
-    /// change to YouTube via `LikeVideoResponse` / `RemoveLikeFromVideoResponse`. The local
-    /// store doubles as the "Liked Videos" cache for offline browsing — even after sign-out the
-    /// user can still see what they liked while signed in.
+    /// Toggles the video in the local SwiftData favorites table.
     private func toggleFavorite(_ video: Video) {
         let wasFavorite = favorites.contains(where: { $0.videoID == video.id })
         if wasFavorite {
@@ -742,28 +947,67 @@ struct FullScreenPlayer: View {
             ))
         }
         try? modelContext.save()
+    }
 
-        // Mirror to YouTube when signed in. Fire-and-forget — the local store is the source of
-        // truth for UI state, and a network failure on the YouTube side shouldn't undo the
-        // user's intent. We do log the failure for diagnostics.
-        if isSignedIn {
-            let log = AppLog(subsystem: "com.tankxu", category: "FullScreenPlayer")
-            Task {
-                do {
-                    let actions: any VideoActionsServicing = VideoActionsService()
-                    if wasFavorite {
-                        try await actions.removeRating(videoID: video.id)
-                    } else {
-                        try await actions.like(videoID: video.id)
-                    }
-                } catch {
-                    log.error("[favorites] YouTube sync failed for \(video.id, privacy: .public): \(String(describing: error), privacy: .public)")
+    private func isLiked(_ video: Video) -> Bool {
+        LikedVideosRegistry.shared.isLiked(
+            videoID: video.id,
+            serverLiked: details?.video.id == video.id && details?.isLikedByUser == true
+        )
+    }
+
+    private func toggleLike(_ video: Video) {
+        let wasLiked = isLiked(video)
+        if wasLiked {
+            LikedVideosRegistry.shared.unlike(video.id)
+            if details?.video.id == video.id {
+                details = details.map { info in
+                    VideoInfo(
+                        video: info.video,
+                        descriptionText: info.descriptionText,
+                        likeCount: max(0, (info.likeCount ?? 1) - 1),
+                        isLikedByUser: false,
+                        isDislikedByUser: false,
+                        recommended: info.recommended,
+                        streamingURL: info.streamingURL,
+                        formats: info.formats
+                    )
                 }
+            }
+        } else {
+            LikedVideosRegistry.shared.like(video.id)
+            if details?.video.id == video.id {
+                details = details.map { info in
+                    VideoInfo(
+                        video: info.video,
+                        descriptionText: info.descriptionText,
+                        likeCount: (info.likeCount ?? 0) + 1,
+                        isLikedByUser: true,
+                        isDislikedByUser: false,
+                        recommended: info.recommended,
+                        streamingURL: info.streamingURL,
+                        formats: info.formats
+                    )
+                }
+            }
+        }
+
+        let log = AppLog(subsystem: "com.tankxu", category: "FullScreenPlayer")
+        Task {
+            do {
+                let actions: any VideoActionsServicing = VideoActionsService()
+                if wasLiked {
+                    try await actions.removeRating(videoID: video.id)
+                } else {
+                    try await actions.like(videoID: video.id)
+                }
+            } catch {
+                log.error("[like] YouTube sync failed for \(video.id, privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
     }
 
-    // MARK: - Queue toggle (right of transport)
+    // MARK: - Queue toggle
 
     @ViewBuilder
     private var queueToggleButton: some View {
@@ -970,5 +1214,31 @@ struct FullScreenPlayer: View {
         [video.channelName, video.viewCountString]
             .filter { !$0.isEmpty }
             .joined(separator: " • ")
+    }
+}
+
+/// Thin 2px red progress bar placed directly above the video in the windowed player.
+@available(iOS 17.0, *)
+private struct TopProgressBar: View {
+    @Environment(PlayerStateManager.self) private var player
+
+    private var progress: CGFloat {
+        if case .downloading(let value, _) = player.loadState {
+            return CGFloat(min(1, max(0, value ?? 0)))
+        }
+        guard player.duration > 0 else { return 0 }
+        return CGFloat(min(1, max(0, player.elapsed / player.duration)))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Color.black.opacity(0.3)
+                Color.red
+                    .frame(width: proxy.size.width * progress, height: 2)
+            }
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
     }
 }

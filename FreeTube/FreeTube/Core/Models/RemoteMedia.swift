@@ -70,12 +70,18 @@ struct RemoteFormat: Identifiable, Sendable, Hashable {
     /// yt-dlp's raw `protocol` string. Kept for diagnostics so future regressions ("yt-dlp
     /// added a new protocol we don't dispatch") are visible in logs.
     let rawProtocol: String
+    /// User-Agent yt-dlp used while extracting this signed media URL.
+    let userAgent: String?
 
     var hasVideo: Bool { (vcodec ?? "").lowercased() != "none" && vcodec != nil }
     var hasAudio: Bool { (acodec ?? "").lowercased() != "none" && acodec != nil }
     var isVideoOnly: Bool { hasVideo && !hasAudio }
     var isAudioOnly: Bool { hasAudio && !hasVideo }
     var isProgressive: Bool { hasVideo && hasAudio }
+
+    /// A dynamic-range-compressed rendition, which YouTube ships alongside the plain track at the
+    /// same `abr` and yt-dlp names `"140-drc"`. Only the format id distinguishes the two.
+    var isDRC: Bool { id.lowercased().contains("drc") }
 
     /// Human-readable resolution label ("1080p60", "720p", "audio") used in the UI rows.
     var label: String {

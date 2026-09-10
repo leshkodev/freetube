@@ -13,6 +13,7 @@ final class CommentsViewModel {
     var translations: [String: String] = [:]
 
     private let service: any CommentServicing
+    private var loadTask: Task<Void, Never>?
 
     init(service: any CommentServicing = CommentService()) {
         self.service = service
@@ -23,6 +24,9 @@ final class CommentsViewModel {
     /// the first video's thread would stay on screen for every video after it.
     func prepare(for videoID: String) {
         guard self.videoID != videoID else { return }
+        loadTask?.cancel()
+        loadTask = nil
+        isLoading = false
         self.videoID = videoID
         comments = []
         continuationToken = nil
@@ -31,27 +35,41 @@ final class CommentsViewModel {
     }
 
     func load() async {
-        guard !isLoading else { return }
+        let targetID = videoID
+        guard !targetID.isEmpty else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if videoID == targetID {
+                isLoading = false
+            }
+        }
         do {
-            let thread = try await service.fetchComments(videoID: videoID, continuation: nil)
+            let thread = try await service.fetchComments(videoID: targetID, continuation: nil)
+            guard !Task.isCancelled, videoID == targetID else { return }
             comments = thread.comments
             continuationToken = thread.continuationToken
         } catch {
+            guard !Task.isCancelled, videoID == targetID else { return }
             errorState = ErrorState(from: error)
         }
     }
 
     func loadMore() async {
-        guard let token = continuationToken, !isLoading else { return }
+        let targetID = videoID
+        guard let token = continuationToken, !isLoading, !targetID.isEmpty else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if videoID == targetID {
+                isLoading = false
+            }
+        }
         do {
-            let thread = try await service.fetchComments(videoID: videoID, continuation: token)
+            let thread = try await service.fetchComments(videoID: targetID, continuation: token)
+            guard !Task.isCancelled, videoID == targetID else { return }
             comments.append(contentsOf: thread.comments)
             continuationToken = thread.continuationToken
         } catch {
+            guard !Task.isCancelled, videoID == targetID else { return }
             errorState = ErrorState(from: error)
         }
     }

@@ -16,29 +16,91 @@ struct LocalHistoryScreen: View {
     @Query(sort: \WatchHistoryEntry.watchedAt, order: .reverse) private var entries: [WatchHistoryEntry]
     @Environment(PlayerStateManager.self) private var player
     @State private var showingClearConfirmation = false
+    @State private var expandedDays: Set<Date> = []
+    @State private var hasInitializedExpansion = false
+
+    private struct DayGroup: Identifiable {
+        let id: Date
+        let date: Date
+        let title: String
+        let entries: [WatchHistoryEntry]
+    }
+
+    private var dayGroups: [DayGroup] {
+        let calendar = Calendar.current
+        let grouped = Dictionary(grouping: entries) { entry in
+            calendar.startOfDay(for: entry.watchedAt)
+        }
+        let sortedDays = grouped.keys.sorted(by: >)
+        return sortedDays.map { day in
+            let dayEntries = grouped[day]!.sorted(by: { $0.watchedAt > $1.watchedAt })
+            return DayGroup(
+                id: day,
+                date: day,
+                title: Self.dayTitle(for: day, calendar: calendar),
+                entries: dayEntries
+            )
+        }
+    }
 
     var body: some View {
         List {
-            ForEach(entries) { entry in
-                VideoRow(
-                    video: Self.video(from: entry),
-                    onTap: { player.load(Self.video(from: entry)) },
-                    footnote: Self.watchedRelative(entry.watchedAt)
-                )
-                .swipeActions(edge: .trailing) {
-                    deleteButton(for: entry)
-                }
-                // Same button on the leading edge so the swipe works whichever way the user
-                // reaches for it. Full-swipe off there, so a stray drag can't delete a row
-                // without an explicit tap.
-                .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    deleteButton(for: entry)
+            ForEach(dayGroups) { group in
+                DisclosureGroup(
+                    isExpanded: Binding(
+                        get: { expandedDays.contains(group.id) },
+                        set: { isExpanding in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                if isExpanding {
+                                    expandedDays.insert(group.id)
+                                } else {
+                                    expandedDays.remove(group.id)
+                                }
+                            }
+                        }
+                    )
+                ) {
+                    ForEach(group.entries) { entry in
+                        VideoRow(
+                            video: Self.video(from: entry),
+                            onTap: { player.load(Self.video(from: entry)) },
+                            footnote: Self.watchedRelative(entry.watchedAt)
+                        )
+                        .swipeActions(edge: .trailing) {
+                            deleteButton(for: entry)
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                            deleteButton(for: entry)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: Calendar.current.isDateInToday(group.date) ? "clock.arrow.circlepath" : "calendar")
+                            .foregroundStyle(.secondary)
+                        Text(group.title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+
+                        Spacer()
+
+                        Text("\(group.entries.count)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.secondary.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                    .padding(.vertical, 4)
                 }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
         .navigationTitle("Local history")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            initializeExpansionIfNeeded()
+        }
         .overlay {
             if entries.isEmpty {
                 ContentUnavailableView(
@@ -68,6 +130,24 @@ struct LocalHistoryScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This removes every entry from FreeTube's own history. Your YouTube account history is not affected.")
+        }
+    }
+
+    private func initializeExpansionIfNeeded() {
+        guard !hasInitializedExpansion else { return }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        expandedDays = [today]
+        hasInitializedExpansion = true
+    }
+
+    private static func dayTitle(for date: Date, calendar: Calendar) -> String {
+        if calendar.isDateInToday(date) {
+            return String(localized: "Today")
+        } else if calendar.isDateInYesterday(date) {
+            return String(localized: "Yesterday")
+        } else {
+            return date.formatted(date: .abbreviated, time: .omitted)
         }
     }
 

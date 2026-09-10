@@ -15,11 +15,14 @@ import SwiftData
 @available(iOS 17.0, *)
 struct FreeTubeApp: App {
     @State private var appEnvironment = AppEnvironment()
+    @State private var languageManager = LanguageManager.shared
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(appEnvironment.playerStateManager)
+                .environment(\.locale, languageManager.locale ?? Locale.autoupdatingCurrent)
+                .id(languageManager.appLanguage)
                 .modelContainer(PersistenceController.sharedContainer)
                 // Dark-only appearance app-wide. No user-facing toggle — the player chrome,
                 // mini-player bar, and full-screen content are all designed for dark.
