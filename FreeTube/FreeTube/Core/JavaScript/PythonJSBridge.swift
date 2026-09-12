@@ -32,10 +32,20 @@ import PythonSupport
 /// (which triggers JSC provider registration and the first call to `_js_runtimes`). The
 /// `freetube_yt_dlp` function in `FreeTubeYtDlp.swift` enforces this ordering.
 ///
-/// **What we don't do:** we don't intercept ffmpeg/ffprobe — those still flow through the
-/// YoutubeDL-iOS `popenHandler` path (now reached via fall-through from our patched
-/// `Pop.__init__`). And we don't intercept `node`/`bun`/`quickjs` — yt-dlp's preference
-/// ranks `deno` highest at 1000 and uses it if available, so wiring just deno is enough.
+/// **ffmpeg and ffprobe are reported as absent.** They are the only argv the YoutubeDL-iOS
+/// `Pop` accepts, and its `popenHandler` runs the in-process ffmpeg and then reads both output
+/// pipes with `availableData`. Nothing ever closes the write ends, so a probe that writes
+/// nothing to stderr — `ffmpeg -bsfs`, which yt-dlp issues from `FFmpegPostProcessor` while
+/// testing an HLS format — blocks that `read(2)` forever and wedges `PythonRunner`'s serial
+/// executor for the rest of the process's life. yt-dlp is not supposed to reach ffmpeg at all
+/// (CLAUDE.md §15.3), and every real ffmpeg call belongs to `FFmpegRunner` so it stays
+/// serialized (§15.2), so our `Pop.__init__` raises `FileNotFoundError` for these — the same
+/// answer yt-dlp already gets for `rtmpdump` and `phantomjs`. `--ffmpeg-location
+/// /dev/null/no-ffmpeg` only suppresses the probe `YoutubeDL.__init__` runs; the downloader
+/// builds a fresh `FFmpegPostProcessor` that falls back to a bare `ffmpeg` on PATH.
+///
+/// We don't intercept `node`/`bun`/`quickjs` — yt-dlp's preference ranks `deno` highest at
+/// 1000 and uses it if available, so wiring just deno is enough.
 @available(iOS 17.0, *)
 nonisolated enum PythonJSBridge {
     private static let log = AppLog(subsystem: "com.tankxu", category: "JSBridge")
@@ -263,27 +273,42 @@ nonisolated enum PythonJSBridge {
     }
 
     private static let popenExtensionPython = """
-    import subprocess
     import builtins
+    import errno
+    import os
+    import subprocess
 
     _Pop = subprocess.Popen
     _FAKE_DENO_PATH = __FAKE_DENO_PATH__
+    _FFMPEG_EXES = ('ffmpeg', 'ffprobe', 'avconv', 'avprobe')
 
     if not getattr(_Pop, '_freetube_patched', False):
         _orig_init = _Pop.__init__
         _orig_communicate = _Pop.communicate
 
-        def _is_deno_argv(args):
+        def _argv(args):
             try:
                 cmd = args[0]
             except Exception:
-                return False
+                return None
             if not isinstance(cmd, (list, tuple)) or len(cmd) == 0:
+                return None
+            return cmd
+
+        def _is_deno_argv(args):
+            cmd = _argv(args)
+            return cmd is not None and cmd[0] == _FAKE_DENO_PATH
+
+        def _is_ffmpeg_argv(args):
+            cmd = _argv(args)
+            if cmd is None:
                 return False
-            return cmd[0] == _FAKE_DENO_PATH
+            return os.path.basename(str(cmd[0])).lower() in _FFMPEG_EXES
 
         def _patched_init(self, *args, **kwargs):
             self._ft_deno = False
+            if _is_ffmpeg_argv(args):
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), args[0])
             if _is_deno_argv(args):
                 self._ft_deno = True
                 self._ft_cmd = args[0]

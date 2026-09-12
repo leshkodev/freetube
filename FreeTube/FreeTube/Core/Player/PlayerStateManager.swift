@@ -1401,23 +1401,58 @@ final class PlayerStateManager {
         var errorDescription: String? { "Operation timed out." }
     }
 
+    /// Runs `operation` under a hard deadline and abandons it when the deadline passes.
+    ///
+    /// Deliberately unstructured. A `withThrowingTaskGroup` cannot return until every child task
+    /// has finished, so racing a `Task.sleep` against the operation inside a group does nothing
+    /// when the operation is stuck somewhere uncancellable — which is exactly the case here. The
+    /// yt-dlp probe runs synchronous CPython on `PythonRunner`'s serial executor and Python has no
+    /// safe interrupt point (CLAUDE.md §15.1), so a wedged interpreter used to hold the group open
+    /// past the deadline forever and leave the player pinned on `.resolving`.
+    ///
+    /// The work task is detached so the deadline can release the caller while it keeps running.
+    /// Whatever it eventually produces is discarded.
     private nonisolated static func withTimeout<T: Sendable>(
         seconds: TimeInterval,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
+        let relay = FirstOutcome<T>()
+        let work = Task.detached(priority: .utility) {
+            do {
+                let value = try await operation()
+                await relay.settle(.success(value))
+            } catch {
+                await relay.settle(.failure(error))
             }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw TimeoutError()
+        }
+        let deadline = Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            await relay.settle(.failure(TimeoutError()))
+        }
+        defer {
+            work.cancel()
+            deadline.cancel()
+        }
+        return try await relay.outcome.get()
+    }
+
+    /// One-shot relay that hands the caller whichever of two racing tasks reports back first.
+    private actor FirstOutcome<T: Sendable> {
+        private var settled: Result<T, Error>?
+        private var waiter: CheckedContinuation<Result<T, Error>, Never>?
+
+        var outcome: Result<T, Error> {
+            get async {
+                if let settled { return settled }
+                return await withCheckedContinuation { waiter = $0 }
             }
-            guard let result = try await group.next() else {
-                throw TimeoutError()
-            }
-            group.cancelAll()
-            return result
+        }
+
+        func settle(_ result: Result<T, Error>) {
+            guard settled == nil else { return }
+            settled = result
+            waiter?.resume(returning: result)
+            waiter = nil
         }
     }
 
